@@ -2,17 +2,23 @@
 // drag to create / move / resize, drop tasks to time-block, ICS subscriptions.
 import { store } from '../store.js';
 import * as M from '../model.js';
-import { $, $$, h, esc, clamp, dstr, pdate, addDays, addDaysStr, startOfDay, startOfWeek, startOfMonth, sameDay, fmt, fmtTime, fmtHour, fmtDur, minutesOfDay, combine, today, relDay, relDayLower, diffDays } from '../util.js';
+import { $, $$, h, esc, clamp, dstr, pdate, addDays, addDaysStr, startOfDay, startOfWeek, startOfMonth, sameDay, fmt, fmtTime, fmtHour, fmtDur, minutesOfDay, combine, today, relDay, relDayLower, diffDays, plural } from '../util.js';
 import { icon } from '../icons.js';
-import { menu, modal, toast, promptDialog, confirmDialog, swatchesHTML, bindSwatches } from '../ui.js';
+import { menu, modal, toast, promptDialog, confirmDialog, swatchesHTML, bindSwatches, popover } from '../ui.js';
 import { openEventEditor } from '../eventeditor.js';
 import { openTask } from '../panel.js';
-import { completeWithFx } from '../taskrow.js';
+import { completeWithFx, urgencyAttrs } from '../taskrow.js';
+import { openTaskEditor } from '../taskeditor.js';
+import { openDiaryEditor } from '../diaryeditor.js';
 import { syncAll, syncFeed, addSubscription } from '../feeds.js';
 import { syncNow as msSyncNow, disableCalendar } from '../mssync.js';
 import { gSyncNow, disableCalendar as disableGoogleCalendar } from '../gsync.js';
 
-const HOUR_H = 48;
+const HOUR_DEFAULT = 48;
+let HOUR_H = HOUR_DEFAULT; // pixels per hour; smaller when "Fit 24 hours" is on
+// "Fit 24 hours" is per device: it depends on the screen.
+const FIT = 'flowdeck:calfit';
+const fitOn = () => localStorage.getItem(FIT) === '1';
 let root = null;
 let anchor = startOfDay(new Date());
 let miniMonth = startOfMonth(new Date());
@@ -25,7 +31,8 @@ document.addEventListener('dragstart', e => {
 });
 document.addEventListener('dragend', () => { draggingTask = null; });
 
-const VIEWS = { day: 'Day', workweek: 'Work week', week: 'Week', month: 'Month', agenda: 'Agenda' };
+const VIEWS = { day: 'Day', workweek: 'Work week', week: 'Week', month: 'Month', year: 'Year', agenda: 'Agenda' };
+const isGrid = v => v === 'day' || v === 'workweek' || v === 'week';
 // Phones keep their own view (not synced): a week grid doesn't fit on a phone screen.
 const PHONE_VIEW = 'flowdeck:calview-phone';
 const narrow = () => innerWidth < 700;
@@ -38,6 +45,7 @@ function range() {
     case 'day': return { from: anchor, days: 1 };
     case 'workweek': return { from: startOfWeek(anchor, 1), days: 5 };
     case 'month': return { from: startOfWeek(startOfMonth(anchor), ws), days: 42 };
+    case 'year': { const from = new Date(anchor.getFullYear(), 0, 1); return { from, days: diffDays(from, new Date(anchor.getFullYear() + 1, 0, 1)) }; }
     case 'agenda': return { from: anchor, days: 30 };
     default: return { from: startOfWeek(anchor, ws), days: 7 };
   }
@@ -46,8 +54,16 @@ function range() {
 export function gotoDate(d) {
   anchor = startOfDay(d);
   miniMonth = startOfMonth(anchor);
-  if (view() === 'month' || view() === 'agenda') saveView('day');
+  if (!isGrid(view())) saveView('day');
   if (location.hash.startsWith('#/calendar') && root?.isConnected) render();
+  else location.hash = '#/calendar';
+}
+
+/** Switch the calendar to a view (day, week, month, year…), opening the page if needed. */
+export function showCalView(v) {
+  if (!VIEWS[v]) return;
+  saveView(v);
+  if (location.hash.startsWith('#/calendar') && root?.isConnected) render(true);
   else location.hash = '#/calendar';
 }
 
@@ -61,8 +77,10 @@ export default {
         <div class="cal-nav"><button class="btn btn-ghost" data-act="today">Today</button><button class="icon-btn" data-act="prev" aria-label="Previous">${icon('chev-l')}</button><button class="icon-btn" data-act="next" aria-label="Next">${icon('chev-r')}</button></div>
         <div class="seg" data-role="view">${Object.entries(VIEWS).map(([k, v]) => `<button data-view="${k}">${v}</button>`).join('')}</div>
         <button class="btn btn-ghost" data-act="tasks" data-tip="Show tasks with due dates">${icon('check-circle', 16)}Tasks</button>
+        <button class="btn btn-ghost" data-act="diary" data-tip="Show diary entries">${icon('book', 16)}Diary</button>
+        <button class="icon-btn" data-act="fit" data-tip="Fit all 24 hours on screen">${icon('expand', 18)}</button>
         <button class="icon-btn" data-act="sync" data-tip="Sync subscribed calendars">${icon('refresh', 18)}</button>
-        <button class="btn btn-primary" data-act="new">${icon('plus', 16)}New event</button>
+        <button class="btn btn-primary" data-act="new">${icon('plus', 16)}New</button>
       </div>
     </header>
     <div class="cal-layout">
@@ -79,9 +97,11 @@ export default {
     root.addEventListener('dragleave', onDragLeave);
     root.addEventListener('drop', onDrop);
     root.addEventListener('dragstart', onDragStart);
+    addEventListener('resize', onResize);
     render(true);
   },
-  update(meta = {}) { if (root?.isConnected) render(false, meta); },
+  unmount() { removeEventListener('resize', onResize); },
+  update(meta = {}) { if (root?.isConnected && meta.source !== 'panel-text' && meta.source !== 'fold') render(false, meta); },
   tick() {
     if (!root?.isConnected) return;
     const line = root.querySelector('.now-line');
@@ -92,16 +112,30 @@ export default {
     if (k === 't') { anchor = startOfDay(new Date()); render(true); return true; }
     if (e.key === 'ArrowLeft') { step(-1); return true; }
     if (e.key === 'ArrowRight') { step(1); return true; }
-    const map = { d: 'day', w: 'week', m: 'month', a: 'agenda', x: 'workweek' };
+    if (k === 'f' && isGrid(view())) { toggleFit(); return true; }
+    const map = { d: 'day', w: 'week', m: 'month', y: 'year', a: 'agenda', x: 'workweek' };
     if (map[k]) { setView(map[k]); return true; }
     return false;
   },
 };
 
+let resizeT = 0;
+function onResize() {
+  clearTimeout(resizeT);
+  resizeT = setTimeout(() => { if (root?.isConnected && fitOn() && isGrid(view())) render(); }, 120);
+}
+function toggleFit() {
+  if (fitOn()) localStorage.removeItem(FIT); else localStorage.setItem(FIT, '1');
+  render(true);
+  toast(fitOn() ? 'Showing all 24 hours' : 'Back to scrolling hours', { icon: 'expand', timeout: 1800 });
+}
+
 function setView(v) { saveView(v); render(true); }
 function step(dir) {
   const v = view();
-  anchor = v === 'month' ? new Date(anchor.getFullYear(), anchor.getMonth() + dir, 1) : addDays(anchor, dir * (v === 'day' ? 1 : v === 'agenda' ? 30 : 7));
+  anchor = v === 'year' ? new Date(anchor.getFullYear() + dir, anchor.getMonth(), 1)
+    : v === 'month' ? new Date(anchor.getFullYear(), anchor.getMonth() + dir, 1)
+    : addDays(anchor, dir * (v === 'day' ? 1 : v === 'agenda' ? 30 : 7));
   miniMonth = startOfMonth(anchor);
   render(true);
 }
@@ -112,9 +146,14 @@ function render(resetScroll = false) {
   const to = addDays(from, days);
   $$('[data-role="view"] button', root).forEach(b => b.classList.toggle('on', b.dataset.view === v));
   $('[data-act="tasks"]', root).classList.toggle('on', store.state.settings.showTasksInCalendar);
+  $('[data-act="diary"]', root).classList.toggle('on', store.state.settings.showDiaryInCalendar !== false);
+  const fitBtn = $('[data-act="fit"]', root);
+  fitBtn.classList.toggle('on', fitOn());
+  fitBtn.hidden = !isGrid(v);
   const title = $('.cal-title', root), sub = $('.cal-sub', root);
   if (v === 'day') { title.textContent = fmt(anchor, { weekday: 'long', day: 'numeric', month: 'long' }); sub.textContent = relDay(dstr(anchor)) === 'Today' ? 'Today' : fmt(anchor, { year: 'numeric' }); }
   else if (v === 'month') { title.textContent = fmt(anchor, { month: 'long', year: 'numeric' }); sub.textContent = ''; }
+  else if (v === 'year') { title.textContent = String(anchor.getFullYear()); sub.textContent = 'Busy days are shaded; important days have a ring'; }
   else {
     const last = addDays(to, -1);
     title.textContent = fmt(from, { month: 'long', year: 'numeric' }) + (from.getMonth() !== last.getMonth() ? ' – ' + fmt(last, { month: 'short' }) : '');
@@ -126,12 +165,27 @@ function render(resetScroll = false) {
   const main = $('.cal-main', root);
   const prevScroll = main.querySelector('.wk-scroll')?.scrollTop;
   main.dataset.view = v;
+  $('.cal-layout', root).classList.toggle('wide', v === 'year'); // the year has its own side list
   if (v === 'month') renderMonth(main, from);
+  else if (v === 'year') {
+    const sc = main.querySelector('.yr'), keep = sc?.scrollTop;
+    renderYear(main, from);
+    const now = main.querySelector('.yr-m.now'), box = main.querySelector('.yr');
+    if (!resetScroll && keep != null) box.scrollTop = keep;
+    else if (narrow() && now) box.scrollTop = now.getBoundingClientRect().top - box.getBoundingClientRect().top - 8; // phones: start at this month
+  }
   else if (v === 'agenda') renderAgenda(main, from, to);
   else {
+    const fit = fitOn();
+    if (!fit) HOUR_H = HOUR_DEFAULT;
     renderWeek(main, from, days);
-    const sc = main.querySelector('.wk-scroll');
-    if (resetScroll || prevScroll == null) {
+    let sc = main.querySelector('.wk-scroll');
+    if (fit) {
+      // Size the hours so all 24 fit the space left under the all-day row.
+      const want = Math.max(14, Math.floor((sc.clientHeight / 24) * 4) / 4);
+      if (Math.abs(want - HOUR_H) >= 0.25) { HOUR_H = want; renderWeek(main, from, days); sc = main.querySelector('.wk-scroll'); }
+      sc.scrollTop = 0;
+    } else if (resetScroll || prevScroll == null) {
       const hasToday = sameDay(new Date(), from) || (new Date() >= from && new Date() < to);
       const ds = store.state.settings.dayStart, nowH = minutesOfDay(new Date()) / 60;
       sc.scrollTop = Math.max(0, (hasToday && nowH >= ds ? nowH - 2.5 : ds - 1) * HOUR_H);
@@ -207,11 +261,26 @@ function layoutDay(d, insts) {
     clusterEnd = Math.max(clusterEnd, sg.e);
   }
   if (cluster.length) flush();
-  return out.map(sg => ({ ...sg, top: ((sg.s - ds) / 36e5) * HOUR_H, height: Math.max(20, ((sg.e - sg.s) / 36e5) * HOUR_H - 2) }));
+  return out.map(sg => ({ ...sg, top: ((sg.s - ds) / 36e5) * HOUR_H, height: Math.max(HOUR_H < 30 ? 12 : 20, ((sg.e - sg.s) / 36e5) * HOUR_H - 2) }));
+}
+
+/* Diary entries shown like events: all day without a time, otherwise timed. */
+const showDiary = () => store.state.settings.showDiaryInCalendar !== false;
+function diaryInsts(from, to) {
+  if (!showDiary()) return [];
+  const a = dstr(from), b = dstr(to);
+  return (store.state.diary || []).filter(e => e.date >= a && e.date < b).map(e => ({ ...M.diarySpan(e), key: 'diary:' + e.id, diary: e, ev: { title: e.title || 'Diary entry' } }));
+}
+function diaryChipHTML(i) {
+  return `<div class="chip-ev diary ${i.allDay ? 'allday' : 'timed'}" data-diary="${i.diary.id}" title="Diary: ${esc(i.diary.title)}">${icon('book', 11)}${!i.allDay ? `<span class="ct">${fmtTime(i.start)}</span>` : ''}<span class="cx">${esc(i.diary.title || 'Diary entry')}</span></div>`;
 }
 
 function evHTML(sg) {
   const i = sg.i, ev = i.ev;
+  if (i.diary) {
+    return `<div class="ev diary-ev ${sg.height < 38 ? 'short' : ''}" data-diary="${i.diary.id}" style="top:${sg.top}px;height:${sg.height}px;left:calc(${(sg.col / sg.cols) * 100}% + 2px);width:calc(${100 / sg.cols}% - 4px)">
+      <div class="ev-t">${icon('book', 11)}${esc(ev.title)}</div><div class="ev-s">${fmtTime(i.start)} – ${fmtTime(i.end)} · diary</div></div>`;
+  }
   const short = sg.height < 38;
   const editable = !ev.readonly && !ev.rrule;
   return `<div class="ev ${ev.readonly ? 'ro' : ''} ${short ? 'short' : ''} ${ev.taskId ? 'block' : ''} ${i.end < new Date() ? 'past' : ''}" data-key="${esc(i.key)}"
@@ -227,7 +296,9 @@ function chipHTML(i, { time = false } = {}) {
   return `<div class="chip-ev ${i.allDay ? 'allday' : 'timed'} ${ev.readonly ? 'ro' : ''}" data-key="${esc(i.key)}" ${drag ? 'draggable="true"' : ''} style="--c:${M.eventColor(i)}">${time && !i.allDay ? `<i></i><span class="ct">${fmtTime(i.start)}</span>` : ''}<span class="cx">${esc(ev.title)}</span></div>`;
 }
 function taskChipHTML(t) {
-  return `<div class="chip-ev task ${M.isOverdue(t) ? 'over' : ''}" data-task="${t.id}" draggable="true" style="--c:${M.PRIO[t.priority].color}"><button class="mini-check" data-check="${t.id}">${icon('check', 9)}</button><span class="cx">${esc(t.title)}</span></div>`;
+  const ua = urgencyAttrs(t);
+  const head = M.children(t.id).length > 0;
+  return `<div class="chip-ev task ${M.isOverdue(t) ? 'over' : ''} ${head ? 'head' : ''}" data-task="${t.id}" data-urg-task="${t.id}" ${ua.attr} draggable="true" style="--c:${M.PRIO[t.priority].color};${ua.style}"><button class="mini-check" data-check="${t.id}">${icon('check', 9)}</button>${head ? icon('layers', 10) : ''}<span class="cx">${esc(t.title)}</span></div>`;
 }
 
 function renderWeek(main, from, days) {
@@ -236,6 +307,7 @@ function renderWeek(main, from, days) {
   const to = addDays(from, days);
   const insts = M.eventInstances(from, to);
   instMap = new Map(insts.map(i => [i.key, i]));
+  const diary = diaryInsts(from, to);
   const tasks = st.showTasksInCalendar ? store.state.tasks.filter(t => t.due && !M.isDone(t) && t.due >= dstr(from) && t.due < dstr(to)) : [];
   const now = new Date();
   const head = dates.map(d => `<div class="wk-dh ${sameDay(d, now) ? 'today' : ''}" data-goto="${dstr(d)}"><span>${fmt(d, { weekday: 'short' })}</span><b>${d.getDate()}</b></div>`).join('');
@@ -243,21 +315,23 @@ function renderWeek(main, from, days) {
     const ds = dstr(d), nd = addDays(d, 1);
     const evs = insts.filter(i => i.allDay && i.start < nd && i.end > d);
     const tks = tasks.filter(t => t.due === ds && !t.dueTime);
-    return `<div class="wk-ad" data-date="${ds}">${evs.map(i => chipHTML(i)).join('')}${tks.map(taskChipHTML).join('')}</div>`;
+    const dy = diary.filter(i => i.allDay && i.diary.date === ds);
+    return `<div class="wk-ad" data-date="${ds}">${evs.map(i => chipHTML(i)).join('')}${tks.map(taskChipHTML).join('')}${dy.map(diaryChipHTML).join('')}</div>`;
   }).join('');
   const hours = Array.from({ length: 23 }, (_, k) => { const d = new Date(); d.setHours(k + 1, 0, 0, 0); return `<div class="wk-hr" style="top:${(k + 1) * HOUR_H}px"><span>${fmtHour(d)}</span></div>`; }).join('');
+  const timed = [...insts.filter(i => !i.allDay), ...diary.filter(i => !i.allDay)];
   const cols = dates.map(d => {
     const ds = dstr(d);
-    const timed = insts.filter(i => !i.allDay);
     const segs = layoutDay(d, timed);
     const tks = tasks.filter(t => t.due === ds && t.dueTime).map(t => {
       const [hh, mm] = t.dueTime.split(':').map(Number);
-      return `<div class="ev task-ev" data-task="${t.id}" style="top:${((hh * 60 + mm) / 60) * HOUR_H}px;--c:${M.PRIO[t.priority].color}"><button class="mini-check" data-check="${t.id}">${icon('check', 9)}</button><span>${esc(t.title)}</span></div>`;
+      const ua = urgencyAttrs(t);
+      return `<div class="ev task-ev" data-task="${t.id}" data-urg-task="${t.id}" ${ua.attr} style="top:${((hh * 60 + mm) / 60) * HOUR_H}px;--c:${M.PRIO[t.priority].color};${ua.style}"><button class="mini-check" data-check="${t.id}">${icon('check', 9)}</button><span>${esc(t.title)}</span></div>`;
     }).join('');
     const isToday = sameDay(d, now);
     return `<div class="wk-col ${isToday ? 'today' : ''} ${d.getDay() % 6 === 0 ? 'wkend' : ''}" data-date="${ds}">${segs.map(evHTML).join('')}${tks}${isToday ? `<div class="now-line" style="top:${(minutesOfDay(now) / 60) * HOUR_H}px"><i></i></div>` : ''}</div>`;
   }).join('');
-  main.innerHTML = `<div class="wk" style="--cols:${days};--hh:${HOUR_H}px;--ds:${st.dayStart * HOUR_H}px;--de:${st.dayEnd * HOUR_H}px">
+  main.innerHTML = `<div class="wk ${fitOn() ? 'fit' : ''}" style="--cols:${days};--hh:${HOUR_H}px;--ds:${st.dayStart * HOUR_H}px;--de:${st.dayEnd * HOUR_H}px">
     <div class="wk-head"><div class="wk-gut"></div>${head}</div>
     <div class="wk-allday"><div class="wk-gut">all day</div>${allday}</div>
     <div class="wk-scroll"><div class="wk-body" style="height:${24 * HOUR_H}px"><div class="wk-hours">${hours}</div><div class="wk-cols">${cols}</div></div></div>
@@ -271,13 +345,14 @@ function renderMonth(main, from) {
   instMap = new Map(insts.map(i => [i.key, i]));
   const st = store.state.settings;
   const tasks = st.showTasksInCalendar ? store.state.tasks.filter(t => t.due && !M.isDone(t)) : [];
+  const diary = diaryInsts(from, to);
   const heads = Array.from({ length: 7 }, (_, i) => `<div>${fmt(addDays(from, i), { weekday: 'short' })}</div>`).join('');
   let cells = '';
   for (let k = 0; k < 42; k++) {
     const d = addDays(from, k), ds = dstr(d), nd = addDays(d, 1);
     const dayEvs = insts.filter(i => i.start < nd && i.end > d).sort((a, b) => (b.allDay - a.allDay) || a.start - b.start);
     const dayTasks = tasks.filter(t => t.due === ds);
-    const chips = [...dayEvs.map(i => chipHTML(i, { time: true })), ...dayTasks.map(taskChipHTML)];
+    const chips = [...dayEvs.map(i => chipHTML(i, { time: true })), ...dayTasks.map(taskChipHTML), ...diary.filter(i => i.diary.date === ds).map(diaryChipHTML)];
     const max = 3;
     cells += `<div class="mo-cell ${d.getMonth() !== anchor.getMonth() ? 'other' : ''} ${ds === today() ? 'today' : ''} ${d.getDay() % 6 === 0 ? 'wkend' : ''}" data-date="${ds}" style="--i:${k}">
       <div class="mo-num"><button data-goto="${ds}">${d.getDate() === 1 ? fmt(d, { month: 'short' }) + ' ' : ''}${d.getDate()}</button></div>
@@ -287,20 +362,135 @@ function renderMonth(main, from) {
   main.innerHTML = `<div class="mo"><div class="mo-head">${heads}</div><div class="mo-grid">${cells}</div></div>`;
 }
 
+/* --------------------------------------------------------------- year */
+/** Per-day summary for the year view. Important = starred events, high-priority,
+ *  starred or pressing tasks, and head tasks. */
+function yearDays(from, to) {
+  const st = store.state.settings;
+  const days = new Map();
+  const day = ds => { let d = days.get(ds); if (!d) days.set(ds, d = { ev: [], tasks: [], diary: [], imp: 0, color: null }); return d; };
+  const insts = M.eventInstances(from, to);
+  instMap = new Map(insts.map(i => [i.key, i]));
+  for (const i of insts) {
+    let d = startOfDay(i.start < from ? from : i.start);
+    for (let n = 0; d < i.end && d < to && n < 62; d = addDays(d, 1), n++) {
+      const x = day(dstr(d));
+      x.ev.push(i);
+      if (i.ev.important) { x.imp++; x.color ||= M.eventColor(i); }
+    }
+  }
+  if (st.showTasksInCalendar) {
+    const a = dstr(from), b = dstr(to);
+    for (const t of store.state.tasks) {
+      if (!t.due || t.due < a || t.due >= b) continue;
+      const x = day(t.due);
+      x.tasks.push(t);
+      if (M.isDone(t)) continue;
+      const u = M.urgency(t);
+      if (t.priority >= 3 || t.important || M.children(t.id).length || u.value >= 0.6) { x.imp++; if (!x.color || t.priority >= 3) x.color = t.priority >= 3 ? M.PRIO[t.priority].color : 'var(--accent)'; }
+    }
+  }
+  for (const i of diaryInsts(from, to)) day(i.diary.date).diary.push(i.diary);
+  return days;
+}
+
+function renderYear(main, from) {
+  const y = from.getFullYear(), to = new Date(y + 1, 0, 1);
+  const ws = store.state.settings.weekStart;
+  const days = yearDays(from, to);
+  const max = Math.max(4, ...[...days.values()].map(d => d.ev.length + d.tasks.length));
+  const td = today();
+  const months = Array.from({ length: 12 }, (_, m) => {
+    const first = new Date(y, m, 1);
+    const start = startOfWeek(first, ws);
+    const heads = Array.from({ length: 7 }, (_, i) => `<span>${fmt(addDays(start, i), { weekday: 'narrow' })}</span>`).join('');
+    let cells = '';
+    for (let k = 0; k < 42; k++) {
+      const d = addDays(start, k);
+      if (d.getMonth() !== m) { cells += '<span class="yr-d out"></span>'; continue; }
+      const ds = dstr(d), x = days.get(ds);
+      const load = x ? Math.min(1, (x.ev.length + x.tasks.length) / max) : 0;
+      const tip = x ? [x.ev.length && plural(x.ev.length, 'event'), x.tasks.length && plural(x.tasks.length, 'task'), x.diary.length && plural(x.diary.length, 'diary entry', 'diary entries')].filter(Boolean).join(' · ') : '';
+      cells += `<button class="yr-d ${ds === td ? 'today' : ''} ${ds < td ? 'past' : ''} ${x?.imp ? 'imp' : ''} ${x?.diary.length ? 'has-diary' : ''}" data-yday="${ds}" style="--load:${load.toFixed(2)};${x?.color ? `--ic:${x.color}` : ''}" ${tip ? `data-tip="${esc(fmt(d, { weekday: 'short', day: 'numeric', month: 'short' }) + ' · ' + tip)}"` : ''}>${d.getDate()}</button>`;
+    }
+    return `<section class="yr-m ${y === new Date().getFullYear() && m === new Date().getMonth() ? 'now' : ''}" style="--i:${m}"><h4><button data-ymonth="${m}">${fmt(first, { month: 'long' })}</button></h4><div class="yr-grid">${heads}${cells}</div></section>`;
+  }).join('');
+  // Highlights: the important things this year, soonest first.
+  const hl = [];
+  for (const [ds, x] of [...days.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    for (const i of x.ev) if (i.ev.important && dstr(i.start < from ? from : i.start) === ds) hl.push({ ds, html: `<button class="yr-hl" data-key="${esc(i.key)}" style="--c:${M.eventColor(i)}"><b>${fmt(pdate(ds), { day: 'numeric', month: 'short' })}</b><i></i><span>${esc(i.ev.title)}</span>${icon('star', 12)}</button>` });
+    for (const t of x.tasks) if (!M.isDone(t) && (t.priority >= 3 || t.important || M.children(t.id).length)) hl.push({ ds, html: `<button class="yr-hl" data-task="${t.id}" style="--c:${M.PRIO[t.priority].color}"><b>${fmt(pdate(ds), { day: 'numeric', month: 'short' })}</b><i></i><span>${esc(t.title)}</span>${M.children(t.id).length ? icon('layers', 12) : t.important ? icon('star', 12) : ''}</button>` });
+  }
+  const upcoming = hl.filter(x => x.ds >= td);
+  const shown = (upcoming.length ? upcoming : hl).slice(0, 24);
+  main.innerHTML = `<div class="yr">
+    <div class="yr-months">${months}</div>
+    <aside class="yr-side">
+      <h4>${icon('star', 15)}${upcoming.length ? 'Coming up' : 'Highlights'} in ${y}</h4>
+      ${shown.length ? `<div class="yr-hls">${shown.map(x => x.html).join('')}</div>` : `<p class="muted small">Nothing marked important yet. Star an event, or give a task High or Urgent priority, and it shows here.</p>`}
+      <div class="yr-legend"><span><i class="lg-load"></i>Busier</span><span><i class="lg-imp"></i>Important</span><span><i class="lg-diary"></i>Diary</span></div>
+    </aside></div>`;
+}
+
+function yearDayPopover(btn) {
+  const ds = btn.dataset.yday, d = pdate(ds), nd = addDays(d, 1);
+  const evs = M.eventInstances(d, nd).sort((a, b) => (b.allDay - a.allDay) || a.start - b.start);
+  for (const i of evs) instMap.set(i.key, i);
+  const tks = store.state.settings.showTasksInCalendar ? store.state.tasks.filter(t => t.due === ds) : [];
+  const dy = showDiary() ? M.diaryOn(ds) : [];
+  const rows = [
+    ...evs.map(i => `<button class="yp-row" data-key="${esc(i.key)}" style="--c:${M.eventColor(i)}"><i></i><span class="yp-t">${i.allDay ? 'All day' : fmtTime(i.start)}</span><span class="yp-x">${esc(i.ev.title)}</span>${i.ev.important ? icon('star', 12) : ''}</button>`),
+    ...tks.map(t => `<button class="yp-row yp-task ${M.isDone(t) ? 'done' : ''}" data-task="${t.id}" style="--c:${M.PRIO[t.priority].color}"><i></i><span class="yp-t">${t.dueTime ? fmtTime(combine(ds, t.dueTime)) : 'Due'}</span><span class="yp-x">${esc(t.title)}</span></button>`),
+    ...dy.map(e => `<button class="yp-row diary" data-diary="${e.id}"><i></i><span class="yp-t">${e.time ? fmtTime(combine(ds, e.time)) : 'Diary'}</span><span class="yp-x">${esc(e.title || 'Diary entry')}</span></button>`),
+  ];
+  const near = /^(Today|Tomorrow|Yesterday)$/.test(relDay(ds)) ? relDay(ds) : '';
+  popover(btn, `<div class="yp-head"><b>${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}</b>${near ? `<span class="muted small">${near}</span>` : ''}</div>
+    <div class="yp-list">${rows.join('') || '<p class="muted small">Nothing on this day.</p>'}</div>
+    <div class="yp-foot"><button class="btn btn-ghost btn-sm" data-yp="open">${icon('calendar', 14)}Open day</button><button class="btn btn-ghost btn-sm" data-yp="add">${icon('plus', 14)}Add</button></div>`, {
+    className: 'year-pop',
+    onMount(el, close) {
+      el.addEventListener('click', e => {
+        const r = e.target.closest('[data-key], [data-task], [data-diary], [data-yp]');
+        if (!r) return;
+        close();
+        if (r.dataset.key) { const inst = instMap.get(r.dataset.key); if (inst) openEventEditor({ inst }); }
+        else if (r.dataset.task) openTask(r.dataset.task);
+        else if (r.dataset.diary) openDiaryEditor({ id: r.dataset.diary });
+        else if (r.dataset.yp === 'open') { anchor = d; saveView('day'); render(true); }
+        else addMenu(btn, d);
+      });
+    },
+  });
+}
+
+/** "New" menu: an event, a task or a diary entry, on day `d`. */
+function addMenu(at, d = null) {
+  const ds = d ? dstr(d) : view() === 'day' ? dstr(anchor) : today();
+  const start = d ? combine(ds, '09:00') : nextSlot();
+  menu(at, [
+    { label: 'Event', icon: 'calendar-plus', fn: () => openEventEditor({ start, end: new Date(start.getTime() + 3600e3) }) },
+    { label: 'Task', icon: 'check-circle', hint: 'N', fn: () => openTaskEditor({ due: ds }) },
+    { label: 'Diary entry', icon: 'book', fn: () => openDiaryEditor({ date: ds }) },
+  ], { align: 'end' });
+}
+
 /* ------------------------------------------------------------- agenda */
 function renderAgenda(main, from, to) {
   const insts = M.eventInstances(from, to);
   instMap = new Map(insts.map(i => [i.key, i]));
   const tasks = store.state.settings.showTasksInCalendar ? store.state.tasks.filter(t => t.due && !M.isDone(t)) : [];
+  const diary = diaryInsts(from, to);
   let html = '', n = 0;
   for (let d = new Date(from); d < to; d = addDays(d, 1)) {
     const ds = dstr(d), nd = addDays(d, 1);
     const evs = insts.filter(i => i.start < nd && i.end > d);
     const tks = tasks.filter(t => t.due === ds);
-    if (!evs.length && !tks.length) continue;
+    const dy = diary.filter(i => i.diary.date === ds);
+    if (!evs.length && !tks.length && !dy.length) continue;
     html += `<div class="ag-day" style="--i:${n++}"><div class="ag-date ${ds === today() ? 'today' : ''}"><b>${d.getDate()}</b><span>${fmt(d, { weekday: 'short' })}<br>${fmt(d, { month: 'short' })}</span></div><div class="ag-items">
       ${evs.map(i => `<div class="ag-ev" data-key="${esc(i.key)}" style="--c:${M.eventColor(i)}"><span class="ag-t">${i.allDay ? 'All day' : `${fmtTime(i.start)}<small>${fmtTime(i.end)}</small>`}</span><i></i><div><b>${esc(i.ev.title)}</b>${i.ev.location ? `<span>${icon('pin', 12)}${esc(i.ev.location)}</span>` : ''}</div></div>`).join('')}
-      ${tks.map(t => `<div class="ag-ev task" data-task="${t.id}" style="--c:${M.PRIO[t.priority].color}"><span class="ag-t">${t.dueTime ? fmtTime(combine(t.due, t.dueTime)) : 'Due'}</span><i></i><div><b>${esc(t.title)}</b><span>${esc(M.list(t.listId)?.name || '')}</span></div></div>`).join('')}
+      ${tks.map(t => { const ua = urgencyAttrs(t); return `<div class="ag-ev task" data-task="${t.id}" data-urg-task="${t.id}" ${ua.attr} style="--c:${M.PRIO[t.priority].color};${ua.style}"><span class="ag-t">${t.dueTime ? fmtTime(combine(t.due, t.dueTime)) : 'Due'}</span><i></i><div><b>${esc(t.title)}</b><span>${esc([...M.ancestors(t).map(a => a.title), M.list(t.listId)?.name || ''].filter(Boolean).join(' › '))}</span></div></div>`; }).join('')}
+      ${dy.map(i => `<div class="ag-ev diary" data-diary="${i.diary.id}"><span class="ag-t">${i.allDay ? 'Diary' : fmtTime(i.start)}</span><i></i><div><b>${esc(i.diary.title || 'Diary entry')}</b>${i.diary.notes ? `<span>${esc(i.diary.notes.slice(0, 90))}</span>` : ''}</div></div>`).join('')}
     </div></div>`;
   }
   main.innerHTML = `<div class="agenda">${html || `<div class="empty"><div class="empty-art">${icon('calendar', 34)}</div><h3>Nothing in the next 30 days</h3><p>Enjoy the open space — or plan something.</p></div>`}</div>`;
@@ -311,13 +501,19 @@ function onClick(e) {
   const t = e.target;
   const chk = t.closest('[data-check]');
   if (chk) { e.stopPropagation(); completeWithFx(chk.dataset.check, null, chk); return; }
+  const di = t.closest('[data-diary]');
+  if (di) { e.stopPropagation(); openDiaryEditor({ id: di.dataset.diary }); return; }
+  const yd = t.closest('[data-yday]');
+  if (yd) { yearDayPopover(yd); return; }
+  const ym = t.closest('[data-ymonth]');
+  if (ym) { anchor = new Date(anchor.getFullYear(), +ym.dataset.ymonth, 1); miniMonth = anchor; saveView('month'); render(true); return; }
   const go = t.closest('[data-goto]');
-  if (go) { anchor = pdate(go.dataset.goto); if (view() === 'month' || t.closest('.wk-dh, .mo-num, .mo-more')) { saveView('day'); } render(true); return; }
+  if (go) { anchor = pdate(go.dataset.goto); if (!isGrid(view()) || t.closest('.wk-dh, .mo-num, .mo-more')) { saveView('day'); } render(true); return; }
   const vb = t.closest('[data-view]');
   if (vb) { setView(vb.dataset.view); return; }
   const taskEl = t.closest('[data-task]');
   if (taskEl && !t.closest('.wk-cols') || (taskEl && taskEl.classList.contains('task-ev'))) { openTask(taskEl.dataset.task); return; }
-  const chip = t.closest('.chip-ev[data-key], .ag-ev[data-key]');
+  const chip = t.closest('.chip-ev[data-key], .ag-ev[data-key], .yr-hl[data-key]');
   if (chip) { const inst = instMap.get(chip.dataset.key); if (inst) openEventEditor({ inst }); return; }
   const vis = t.closest('[data-vis]');
   if (vis) { store.update(s => { const c = s.calendars.find(x => x.id === vis.dataset.vis); c.visible = vis.checked; }); return; }
@@ -336,8 +532,10 @@ function onClick(e) {
     case 'mprev': miniMonth = new Date(miniMonth.getFullYear(), miniMonth.getMonth() - 1, 1); renderMini(range().from, addDays(range().from, range().days)); break;
     case 'mnext': miniMonth = new Date(miniMonth.getFullYear(), miniMonth.getMonth() + 1, 1); renderMini(range().from, addDays(range().from, range().days)); break;
     case 'tasks': store.update(s => { s.settings.showTasksInCalendar = !s.settings.showTasksInCalendar; }); break;
+    case 'diary': store.update(s => { s.settings.showDiaryInCalendar = s.settings.showDiaryInCalendar === false; }); break;
+    case 'fit': toggleFit(); break;
     case 'sync': b.classList.add('spin'); syncAll().finally(() => b.classList.remove('spin')); break;
-    case 'new': openEventEditor({ start: nextSlot(), end: new Date(nextSlot().getTime() + 3600e3) }); break;
+    case 'new': addMenu(b); break;
     case 'addcal': menu(b, [
       { label: 'New local calendar', icon: 'calendar-plus', fn: newLocalCalendar },
       { label: 'Subscribe with a link (Outlook, Google…)', icon: 'link', fn: () => subscribeDialog() },
@@ -412,7 +610,7 @@ function onPointerDown(e) {
   if (e.button !== 0) return;
   const cols = e.target.closest('.wk-cols');
   const colEl = e.target.closest('.wk-col');
-  if (!cols || !colEl || e.target.closest('.task-ev, [data-check]')) return;
+  if (!cols || !colEl || e.target.closest('.task-ev, .diary-ev, [data-check]')) return;
   const colsList = [...cols.querySelectorAll('.wk-col')];
   const minuteAt = (y, col) => clamp(((y - col.getBoundingClientRect().top) / HOUR_H) * 60, 0, 1440);
   const snap = m => Math.round(m / 15) * 15;

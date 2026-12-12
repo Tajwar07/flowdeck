@@ -116,20 +116,27 @@ The app saves about half a second after each change. The dot in the top bar is g
   - `~1h`: time estimate (`~30m`, `~1.5h`).
   - `every week`, `daily`, `every monday`: repeats.
   - `*`: marks it important.
+- **The New task window** (top bar, `N` or Ctrl K): set everything up front, like adding an event: title, list, the task it's part of, priority, due date and time (blank time = all day), start date, repeat, reminder, estimate, tags, notes, an urgency curve and subtasks. Shortcuts typed in the title (`fri 3pm !high #uni`) fill in the fields for you. The one-line quick-add box at the top of each list still works too.
+- **Head tasks and subtasks:** put tasks inside a bigger one, for example *485 Visa Application* → *Health checkup* → *Book appointment*, as deep as you like. Lists show them indented under their head task (click the arrow to fold them away); progress rolls up from the subtasks. Moving a head task to another list takes its subtasks along; completing or deleting one asks first, then includes its subtasks. Right-click a task → **Make it a subtask of…** to nest an existing task.
+- **Urgency glow:** each task's urgency follows a curve from the day you added it (or its start date) to its deadline. Pick a shape (*Builds late*, *Steady*, *Early push*, *Last minute*) or drag the curve yourself. Priority sets where it starts. The task glows warmer as urgency climbs, from teal through amber to red, and pulses when it's critical or overdue. It works for deadlines weeks away and for ones due in the next half hour. Turn it off in Settings → Productivity.
 - **The detail panel** (click any task):
-  - Priority, status, start and due dates, due time, reminder, repeat, list.
-  - Steps, plus an estimate and a **built-in timer** that tracks actual time against the estimate.
+  - Priority, status, start and due dates, due time, reminder, repeat, list, and the head task it's part of.
+  - Steps (a quick checklist) and **Subtasks** (full tasks of their own).
+  - The urgency graph, with a "now" marker and when the task becomes pressing.
+  - An estimate and a **built-in timer** that tracks actual time against the estimate.
   - Progress, tags, dependencies ("blocked by"), notes, and a **When & where** plan.
 - **Three ways to view a list:** List, **Board** (To do / In progress / Done) and an **Eisenhower priority matrix**.
 - **Sorting, filtering, drag and drop.** Drop a task on My Day, Important or another list in the sidebar.
 - **Completing a task:** satisfying animations, optional sounds and confetti, and **Undo**.
 
 ### Calendar (like Outlook)
-- **Views:** Day, Work week, Week, Month and Agenda, with a mini calendar, working-hours shading and a live "now" line.
+- **Views:** Day, Work week, Week, Month, **Year** and Agenda, with a mini calendar, working-hours shading and a live "now" line.
+- **Fit all 24 hours:** the expand button next to the sync button (or `F`) squeezes the whole day onto the screen, so nothing hides off the top or bottom. It's remembered per device.
+- **Year view:** twelve months at a glance. Busier days are shaded; important days get a ring (starred events, High or Urgent tasks, head tasks, and tasks that are already pressing). Click a day to see what's on it; a side list shows what's coming up. Star an event in its editor to mark it important.
 - **Creating and editing events:**
   - Drag on the grid to create an event. Drag an event to move it, or drag its edge to resize it.
   - The event editor covers repeats, reminders, colour, location and notes.
-- **Tasks on the calendar:** tasks with due times appear on the grid. Drag a task from the **Time-block** tray onto the calendar to reserve time for it.
+- **Tasks and diary on the calendar:** tasks with a due time appear on the grid at that time; tasks with only a date sit in the all-day row. Diary entries show the same way, in amber. The **Tasks** and **Diary** buttons hide either. Drag a task from the **Time-block** tray onto the calendar to reserve time for it.
 - **Sync from Outlook, Google or iCloud:** subscribe to any calendar's ICS link, read-only and refreshed automatically. See [Calendar sync](#calendar-sync) below.
 - **Import and export `.ics`** files.
 
@@ -170,9 +177,20 @@ A three-step guided ritual:
 - Coloured sticky notes with checklists (`[ ] item` or `- [ ] item`). Pin the important ones.
 - **Make tasks** turns a note's checklist into real tasks.
 
+### Diary
+- A record of what you actually did each day, planned or not. Type a line like `Gym 6-7pm`, `Coffee with Sam 3:30pm yesterday #social` or `Called mum monday`; dates look back, so "monday" means the one just gone. Without a time, an entry is all day.
+- Open an entry to add notes, tags, a mood, or change its day and time. `J` adds an entry from anywhere.
+- Each day also lists the tasks you completed and your focus time. Entries show on the calendar too.
+
+### Desktop wallpaper (Wallpaper Engine)
+- Settings → **Desktop wallpaper** → **Download wallpaper** gives you a ready-made Wallpaper Engine project: the time, what's next, today's schedule, the week ahead, and your most pressing tasks glowing by urgency. A soft glow at the screen edge appears when something is urgent.
+- To install it, unzip it and move the `flowdeck` folder into `…\steamapps\common\wallpaper_engine\projects\myprojects`, then restart Wallpaper Engine. In Wallpaper Engine you can change its position, size, colour, background and how often it checks for changes.
+- With Online sync set up, it reads your data from your Google script every few minutes, read-only. Without it, it shows a snapshot from when you downloaded it.
+- **Keep the file private.** It contains your device link. Don't share it or upload it to the Steam Workshop; if it leaks, use **Change my key**.
+
 ### Everywhere
 - **Ctrl K:** command palette (search everything, jump anywhere, run commands, or add a task with Ctrl Enter).
-- **Keyboard shortcuts:** press **?** to see them all. `N` adds a new task, `1`–`7` switch views, `T` jumps to today in the calendar.
+- **Keyboard shortcuts:** press **?** to see them all. `N` new task, `E` new event, `J` new diary entry, `1`–`8` switch pages, and in the calendar `T` today, `D W X M Y A` change the view, `F` fit 24 hours.
 - **Themes and motion:** dark, light or system theme; a choice of accent colours (or your own); full or reduced animations.
 - **Desktop notifications** for reminders. Allow notifications in Settings → Notifications.
 
@@ -210,7 +228,7 @@ In Flowdeck, go to Settings → Calendars & sync → **Subscribe to Outlook / Go
 | `app/js/gsync.js` | Two-way Google Calendar sync |
 | `app/js/mssync.js`, `msgraph.js` | Two-way Microsoft 365 sync (local version) |
 | `app/sw.js`, `manifest.webmanifest` | Home-screen app and offline support |
-| `app/tests.html` | Open it to run the tests: the sync engines against simulated Microsoft Graph, Google Calendar and Drive, plus the real backend script in a simulated Apps Script |
+| `app/tests.html` | Open it to run the tests: the sync engines against simulated Microsoft Graph, Google Calendar and Drive, the real backend script in a simulated Apps Script, plus urgency, subtasks, the diary and the wallpaper |
 | `.github/workflows/pages.yml` | Publishes the `app` folder to GitHub Pages |
 | `app/index.html` | The app shell |
 | `app/css/` | `base.css` (design tokens, layout, components), `tasks.css`, `calendar.css` (calendar, timeline, Gantt), `views.css` (dashboard, focus, habits, notes, settings) |
@@ -218,6 +236,9 @@ In Flowdeck, go to Settings → Calendars & sync → **Subscribe to Outlook / Go
 | `app/js/model.js` | All the logic: tasks, smart lists, recurrence, scheduling, statistics |
 | `app/js/views/*.js` | One file per page |
 | `app/js/nlp.js` | The quick-add language parser |
+| `app/js/urgency.js`, `urgencyeditor.js` | Urgency curves (pure maths, also built into the wallpaper) and the draggable urgency graph |
+| `app/js/taskeditor.js`, `diaryeditor.js` | The New task window, and diary entries with their own past-looking date parser |
+| `app/js/wallpaper.js`, `wallpaper-template.js`, `zip.js` | Builds the Wallpaper Engine wallpaper: one self-contained page plus `project.json`, zipped |
 | `app/js/ics.js` | iCalendar parser and exporter (with recurring events and time zones) |
 | `app/js/gantt.js` | The timeline engine, used by the Timeline page and the dashboard |
 

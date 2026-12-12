@@ -8,6 +8,8 @@ import { openTask } from './panel.js';
 import { createFromText, openQuickAdd } from './quickadd.js';
 import { parseQuick } from './nlp.js';
 import { openEventEditor } from './eventeditor.js';
+import { openTaskEditor } from './taskeditor.js';
+import { openDiaryEditor } from './diaryeditor.js';
 
 let actions = {};
 export function registerActions(a) { actions = { ...actions, ...a }; }
@@ -32,9 +34,13 @@ function commands() {
     { label: 'Go to Focus timer', icon: 'timer', run: go('#/focus'), kw: 'pomodoro flow' },
     { label: 'Go to Habits', icon: 'flame', run: go('#/habits'), kw: 'streak' },
     { label: 'Go to Notes', icon: 'note', run: go('#/notes'), kw: 'memo' },
+    { label: 'Go to Diary', icon: 'book', run: go('#/diary'), kw: 'journal log done today' },
     { label: 'Open Settings', icon: 'settings', run: go('#/settings'), kw: 'preferences sync' },
-    { label: 'New task…', icon: 'plus', run: () => openQuickAdd(), hint: 'N', kw: 'add create todo' },
+    { label: 'New task…', icon: 'plus', run: () => openTaskEditor(), hint: 'N', kw: 'add create todo head subtask' },
+    { label: 'Quick add a task…', icon: 'plus', run: () => openQuickAdd(), kw: 'add create todo type' },
     { label: 'New event…', icon: 'calendar-plus', run: () => openEventEditor({}), hint: 'E', kw: 'meeting appointment' },
+    { label: 'New diary entry…', icon: 'book', run: () => openDiaryEditor(), hint: 'J', kw: 'journal log did done' },
+    { label: 'Calendar: year view', icon: 'year-grid', run: () => actions.calView?.('year'), kw: 'year overview important' },
     { label: 'New note', icon: 'note', run: () => actions.newNote?.(), kw: 'memo' },
     { label: 'Plan my day', icon: 'wand', run: () => actions.plan?.(), hint: 'P', kw: 'review schedule' },
     { label: 'Start / pause focus timer', icon: 'play', run: () => actions.focusToggle?.(), kw: 'pomodoro' },

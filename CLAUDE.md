@@ -34,6 +34,10 @@ A local productivity dashboard. See README.md for features and ROADMAP.md for th
   - `gantt.js`: the timeline engine.
   - `ics.js`: parsing, recurrence expansion and export.
   - `focus-engine.js`, `reminders.js`, `feeds.js`, `eventeditor.js`.
+  - `taskeditor.js`: the New task window. `diaryeditor.js`: diary entries and their past-looking parser.
+  - `urgency.js`: pure urgency maths with **no imports**; the wallpaper inlines it, along with `util.js` and `ics.js`. Keep those three free of DOM work at load time. `urgencyeditor.js` is the graph.
+  - `wallpaper.js` + `wallpaper-template.js` + `zip.js`: the Wallpaper Engine export. Functions in the template are inlined with `toString()`, so they can't use module scope.
+- Head tasks: `t.parentId`. Use `M.children/descendants/ancestors/canParent`; never create cycles. Diary: `state.diary`, with `M.saveDiary/diaryOn/diarySpan`.
 - Sync:
   - `cloud.js` + `merge.js`: online sync through the user's Apps Script (`app/backend/Code.gs`, deployed as a web app; text/plain POST with a key). Each device keeps a base copy and merges three-way.
   - `gsync.js`: Google Calendar via the script's `api` pass-through, holding the script's lease. `mssync.js`/`msgraph.js`: Microsoft 365, local server only.

@@ -5,8 +5,11 @@ import { $, h, esc, on, today, fmt, fmtDur, clock, relDay, relDayLower, uid, pop
 import { icon } from './icons.js';
 import { menu, pushLayer } from './ui.js';
 import { completeWithFx, deleteWithUndo, timeBlock, focusOn } from './taskrow.js';
+import { mountUrgencyEditor } from './urgencyeditor.js';
+import { openTaskEditor, headOptions } from './taskeditor.js';
 
 let openId = null;
+let liveUrg = null; // urgency curve while it's being dragged (saved on release)
 let el = null;
 let popLayer = null;
 
@@ -87,10 +90,13 @@ function render() {
   const deps = t.dependsOn.map(M.task).filter(Boolean);
   const depOptions = store.state.tasks.filter(x => x.id !== t.id && !t.dependsOn.includes(x.id) && !M.isDone(x)).slice(0, 200);
   const stOpt = (v, label) => `<button class="${t.status === v ? 'on' : ''}" data-act="status" data-v="${v}">${label}</button>`;
+  const kids = M.children(t.id).sort((a, b) => M.isDone(a) - M.isDone(b) || (a.order ?? 0) - (b.order ?? 0));
+  const sub = M.subtaskCount(t);
+  const anc = M.ancestors(t);
 
   inner.innerHTML = `
   <div class="pn-top">
-    <div class="pn-crumb" style="--c:${l?.color || 'var(--accent)'}"><i class="dot"></i>${esc(l?.icon || '')} ${esc(l?.name || 'Tasks')}</div>
+    <div class="pn-crumb" style="--c:${l?.color || 'var(--accent)'}"><i class="dot"></i>${esc(l?.icon || '')} ${esc(l?.name || 'Tasks')}${anc.map(a => `<span class="pn-crumb-sep">›</span><button class="pn-crumb-t" data-act="open-task" data-v="${a.id}">${esc(a.title)}</button>`).join('')}</div>
     <div class="pn-top-actions">
       <button class="icon-btn" data-act="more" aria-label="More">${icon('more', 18)}</button>
       <button class="icon-btn" data-act="close" aria-label="Close" data-tip="Close (Esc)">${icon('x', 18)}</button>
@@ -109,6 +115,17 @@ function render() {
       <input class="step-title" data-field="step-title" value="${esc(s.title)}">
       <button class="icon-btn xs" data-act="step-del" aria-label="Delete step">${icon('x', 13)}</button></div>`).join('')}
     <label class="step-add">${icon('plus', 15)}<input data-field="newstep" placeholder="${t.steps.length ? 'Next step' : 'Add step'}"></label>
+  </div>
+
+  <div class="pn-section pn-subs">
+    <div class="pn-label">${icon('subtask', 13)}Subtasks ${sub ? `<b>${sub.done}/${sub.total}</b>` : ''}<span class="hint" data-tip="Smaller tasks that make up this one. Each is a full task with its own dates, and can have subtasks too. Steps (above) are a quick checklist instead.">${icon('info', 13)}</span></div>
+    ${kids.map(c => { const cs = M.subtaskCount(c); return `<div class="pn-sub ${M.isDone(c) ? 'done' : ''}" style="--pc:${M.PRIO[c.priority].color}">
+      <button class="check sm ${M.isDone(c) ? 'on' : ''}" data-act="sub-toggle" data-v="${c.id}" aria-label="Complete">${icon('check', 11)}</button>
+      <button class="pn-sub-t" data-act="open-task" data-v="${c.id}">${esc(c.title)}</button>
+      ${cs ? `<small class="pn-sub-n">${icon('layers', 11)}${cs.done}/${cs.total}</small>` : ''}
+      ${c.due ? `<small class="pn-sub-d ${M.isOverdue(c) ? 'over' : ''}">${esc(relDay(c.due))}</small>` : ''}</div>`; }).join('')}
+    <div class="pn-sub-add"><label class="step-add">${icon('plus', 15)}<input data-field="newsub" placeholder="Add a subtask + Enter"></label>
+      <button class="icon-btn xs" data-act="sub-more" data-tip="Add a subtask with all the options">${icon('more', 14)}</button></div>
   </div>
 
   <button class="pn-line ${t.myDay === today() ? 'on' : ''}" data-act="myday">${icon('sun', 17)}<span>${t.myDay === today() ? 'Added to My Day' : 'Add to My Day'}</span>${t.myDay === today() ? `<i class="x">${icon('x', 14)}</i>` : ''}</button>
@@ -130,6 +147,12 @@ function render() {
     <label class="field"><span>${icon('bell', 12)}Remind me</span><input type="datetime-local" data-field="reminder" value="${t.reminder ? toLocalInput(t.reminder) : ''}"></label>
     <label class="field"><span>${icon('repeat', 12)}Repeat</span><select data-field="repeat">${M.REPEATS.map(r => `<option value="${r.v}" ${t.repeat === r.v ? 'selected' : ''}>${r.name}</option>`).join('')}</select></label>
     <label class="field"><span>${icon('folder', 12)}List</span><select data-field="listId">${M.sortedLists().map(x => `<option value="${x.id}" ${x.id === t.listId ? 'selected' : ''}>${esc(x.icon)} ${esc(x.name)}</option>`).join('')}</select></label>
+    <label class="field pn-wide"><span>${icon('layers', 12)}Part of</span><select data-field="parentId"><option value="">Nothing: a top-level task</option>${headOptions(t.parentId, t.id)}</select></label>
+  </div>
+
+  <div class="pn-section">
+    <div class="pn-label">${icon('gauge', 13)}Urgency <span class="hint" data-tip="How pressing this task is over time, from when it was added (or its start date) to when it's due. It sets the glow behind the task; priority sets where the curve starts.">${icon('info', 13)}</span></div>
+    <div class="pn-urg"></div>
   </div>
 
   <div class="pn-section pn-time">
@@ -152,8 +175,8 @@ function render() {
   </div>
 
   <div class="pn-section">
-    <div class="pn-label">Progress <b data-live="prog">${prog}%</b>${t.steps.length ? '<span class="muted"> · from steps</span>' : ''}</div>
-    <input type="range" class="range" min="0" max="100" step="5" value="${prog}" data-field="progress" ${t.steps.length || done ? 'disabled' : ''} style="--v:${prog}%">
+    <div class="pn-label">Progress <b data-live="prog">${prog}%</b>${sub ? '<span class="muted"> · from subtasks</span>' : t.steps.length ? '<span class="muted"> · from steps</span>' : ''}</div>
+    <input type="range" class="range" min="0" max="100" step="5" value="${prog}" data-field="progress" ${sub || t.steps.length || done ? 'disabled' : ''} style="--v:${prog}%">
   </div>
 
   <div class="pn-section">
@@ -189,6 +212,12 @@ function render() {
   </div>`;
   inner.scrollTop = scroll;
   autosize(inner.querySelector('.pn-title'));
+  liveUrg = null;
+  const id = t.id;
+  mountUrgencyEditor(inner.querySelector('.pn-urg'), {
+    getTask: () => ({ ...M.task(id), ...(liveUrg ? { urgency: liveUrg } : {}) }),
+    onChange: (u, { live } = {}) => { if (live) liveUrg = u; else { liveUrg = null; M.updateTask(id, { urgency: u }); } },
+  });
 }
 
 function autosize(ta) { if (!ta) return; ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; }
@@ -221,7 +250,9 @@ function bind() {
       }
       case 'tag-del': M.updateTask(id, { tags: t.tags.filter(g => g !== v) }); break;
       case 'dep-del': M.updateTask(id, { dependsOn: t.dependsOn.filter(x => x !== v) }); break;
-      case 'open-dep': openTask(v); break;
+      case 'open-dep': case 'open-task': openTask(v); break;
+      case 'sub-toggle': completeWithFx(v, null, b); break;
+      case 'sub-more': openTaskEditor({ parentId: id }); break;
       case 'focus': focusOn(id); break;
       case 'block': timeBlock(id); break;
       case 'delete': closeTask(); deleteWithUndo(id); break;
@@ -260,6 +291,11 @@ function bind() {
       f.value = '';
       requestAnimationFrame(() => el.querySelector('[data-field="newstep"]')?.focus());
     }
+    if (k === 'newsub' && e.key === 'Enter' && f.value.trim()) {
+      M.newTask({ title: f.value.trim(), parentId: openId, listId: t.listId });
+      f.value = '';
+      requestAnimationFrame(() => el.querySelector('[data-field="newsub"]')?.focus());
+    }
     if (k === 'newtag' && (e.key === 'Enter' || e.key === ',') && f.value.trim()) {
       e.preventDefault();
       const tag = f.value.trim().replace(/^#/, '').toLowerCase();
@@ -282,6 +318,11 @@ function bind() {
       case 'reminder': M.updateTask(openId, { reminder: v ? new Date(v).getTime() : null, remindedAt: null }); break;
       case 'repeat': M.updateTask(openId, { repeat: v, due: t.due || (v ? today() : null) }); break;
       case 'listId': M.updateTask(openId, { listId: v }); break;
+      case 'parentId': {
+        const p = v ? M.task(v) : null;
+        M.updateTask(openId, p && p.listId !== t.listId ? { parentId: v, listId: p.listId } : { parentId: v || null });
+        break;
+      }
       case 'estimate': M.updateTask(openId, { estimate: v ? Math.max(0, +v) : null }); break;
       case 'adddep': if (v) M.updateTask(openId, { dependsOn: [...t.dependsOn, v] }); break;
       case 'step-title': {

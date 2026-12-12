@@ -26,7 +26,7 @@
     store.memoryOnly(); // before anything else: never save test data
     // keep this browser's own Flowdeck settings (online sync link etc.) safe from the tests
     const saved = Object.keys(localStorage).filter(k => k.startsWith('flowdeck:')).map(k => [k, localStorage.getItem(k)]);
-    const suites = [['Microsoft 365', './js/tests/mssync.test.js'], ['Online sync & Google Calendar', './js/tests/cloud.test.js']];
+    const suites = [['Microsoft 365', './js/tests/mssync.test.js'], ['Online sync & Google Calendar', './js/tests/cloud.test.js'], ['Urgency, subtasks, diary & wallpaper', './js/tests/features.test.js']];
     const tests = [];
     for (const [name, path] of suites) for (const t of (await import(path)).tests) tests.push({ ...t, name: `${name} › ${t.name}` });
     const out = document.getElementById('out'), sum = document.getElementById('sum');

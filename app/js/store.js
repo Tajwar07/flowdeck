@@ -11,7 +11,7 @@ export const DEFAULT_SETTINGS = {
   dayStart: 8, dayEnd: 18,
   autoMyDay: true, newOnTop: false, confetti: true, sounds: true, notifications: false,
   feedInterval: 30, showTasksInCalendar: true, calView: 'week', ganttZoom: 'week', ganttGroup: 'list', ganttDone: false,
-  defaultCalendar: 'personal',
+  defaultCalendar: 'personal', showDiaryInCalendar: true, urgencyGlow: true,
   focus: { mode: 'pomodoro', work: 25, short: 5, long: 15, longEvery: 4, flowRatio: 5, autoBreak: true, autoFocus: false, noise: '', noiseVol: 0.35, dailyGoal: 120 },
   listPrefs: {},
 };
@@ -44,7 +44,7 @@ export function blankG() {
 
 export function blankState() {
   return {
-    version: 1,
+    version: 2, // 2: diary, head tasks (parentId), urgency curves
     meta: { createdAt: Date.now(), updatedAt: Date.now(), demo: false, onboarded: false },
     settings: structuredClone(DEFAULT_SETTINGS),
     lists: [{ id: 'inbox', name: 'Tasks', icon: '📥', color: '#7c5cff', system: true, order: 0 }],
@@ -57,6 +57,7 @@ export function blankState() {
     feeds: {},
     habits: [],
     notes: [],
+    diary: [],
     sessions: [],
     focus: { phase: 'focus', running: false, startedAt: null, elapsed: 0, taskId: null, cycle: 0, flowBreak: 0 },
     dashboard: { order: DASH_WIDGETS.slice(), hidden: [] },
@@ -70,6 +71,7 @@ export function migrate(d) {
   const b = blankState();
   if (!d || typeof d !== 'object') return b;
   const s = { ...b, ...d };
+  s.version = Math.max(b.version, +d.version || 0);
   s.meta = { ...b.meta, ...(d.meta || {}) };
   s.settings = { ...b.settings, ...(d.settings || {}) };
   s.settings.focus = { ...b.settings.focus, ...(d.settings?.focus || {}) };
@@ -78,12 +80,13 @@ export function migrate(d) {
   s.dashboard = { ...b.dashboard, ...(d.dashboard || {}) };
   for (const w of DASH_WIDGETS) if (!s.dashboard.order.includes(w)) s.dashboard.order.push(w);
   s.dashboard.order = s.dashboard.order.filter(w => DASH_WIDGETS.includes(w));
-  for (const k of ['lists', 'tasks', 'events', 'calendars', 'habits', 'notes', 'sessions']) if (!Array.isArray(s[k])) s[k] = b[k];
+  for (const k of ['lists', 'tasks', 'events', 'calendars', 'habits', 'notes', 'diary', 'sessions']) if (!Array.isArray(s[k])) s[k] = b[k];
+  for (const e of s.diary) { e.tags ||= []; e.time ??= null; e.end ??= null; }
   if (!s.lists.some(l => l.id === 'inbox')) s.lists.unshift(b.lists[0]);
   for (const c of b.calendars) if (!s.calendars.some(x => x.id === c.id)) s.calendars.push(c);
   for (const t of s.tasks) {
     t.steps ||= []; t.tags ||= []; t.dependsOn ||= [];
-    t.priority ??= 0; t.status ||= 'todo'; t.tracked ||= 0; t.title ??= '';
+    t.priority ??= 0; t.status ||= 'todo'; t.tracked ||= 0; t.title ??= ''; t.parentId ??= null;
   }
   for (const hb of s.habits) hb.log ||= {};
   s.feeds ||= {};

@@ -1,7 +1,7 @@
 // Event create/edit dialog and read-only details for subscribed events.
 import { store } from './store.js';
 import * as M from './model.js';
-import { esc, dstr, hm, pdate, combine, fmt, fmtTime, addDays, diffDays } from './util.js';
+import { esc, dstr, hm, pdate, combine, fmt, fmtTime, addDays, diffDays, pop } from './util.js';
 import { icon } from './icons.js';
 import { modal, toast, menu, confirmDialog, swatchesHTML, bindSwatches } from './ui.js';
 import { openTask } from './panel.js';
@@ -51,7 +51,13 @@ export function showEventDetails(inst) {
       ${ev.rrule || syncInfo(ev)?.master ? `<p class="evd-row">${icon('repeat', 15)}${ev.rrule ? `Repeats ${esc(ev.rrule.freq.toLowerCase())}` : 'Part of a repeating series'}</p>` : ''}
       ${links ? `<div class="evd-links">${links}</div>` : ''}
       ${ev.notes ? `<div class="evd-notes">${esc(ev.notes).replace(/\n/g, '<br>')}</div>` : ''}`,
-    footer: `<button class="btn btn-ghost" data-act="task">${icon('plus', 15)}Create task from this</button><button class="btn btn-primary" data-close>Close</button>`,
+    footer: `${cal?.type !== 'ics' ? `<button class="btn btn-ghost" data-act="star" data-tip="Important events are highlighted in the Year view">${icon('star', 15)}${ev.important ? 'Important' : 'Mark important'}</button>` : ''}<span class="grow"></span>
+      <button class="btn btn-ghost" data-act="task">${icon('plus', 15)}Create task from this</button><button class="btn btn-primary" data-close>Close</button>`,
+  });
+  m.el.querySelector('[data-act="star"]')?.addEventListener('click', () => {
+    M.saveEvent({ ...ev, important: !ev.important }); // a local flag: never sent to Outlook or Google
+    m.close();
+    toast(ev.important ? 'No longer marked important' : 'Marked important', { icon: 'star' });
   });
   m.el.querySelector('[data-act="task"]').onclick = () => {
     const id = M.newTask({ title: ev.title, due: dstr(inst.start), dueTime: inst.allDay ? null : hm(inst.start), notes: ev.notes || '' });
@@ -92,7 +98,8 @@ export function openEventEditor({ inst, start, end, allDay = false, calendarId, 
   const m = modal({
     title: isNew ? 'New event' : 'Edit event', className: 'ev-modal',
     body: `
-      <input class="input ev-title" name="title" autofocus placeholder="Add a title" value="${esc(ev?.title ?? title)}">
+      <div class="ev-title-row"><input class="input ev-title" name="title" autofocus placeholder="Add a title" value="${esc(ev?.title ?? title)}">
+        <button type="button" class="star ${ev?.important ? 'on' : ''}" data-act="star" aria-label="Important" data-tip="Important: highlighted in the Year view">${icon('star', 20)}</button></div>
       ${links ? `<div class="evd-links">${links}</div>` : ''}
       <div class="ev-form">
         <label class="field"><span>Calendar</span><select name="cal">${cals.map(c => `<option value="${c.id}" ${(ev?.calendarId || calendarId || M.defaultCalendarId()) === c.id ? 'selected' : ''}>${esc(c.name)}${M.syncedLabel(c) ? ` (${M.syncedLabel(c)})` : ''}</option>`).join('')}</select></label>
@@ -123,6 +130,8 @@ export function openEventEditor({ inst, start, end, allDay = false, calendarId, 
   });
   const f = n => m.el.querySelector(`[name="${n}"]`);
   let pickedColor = color;
+  let important = !!ev?.important;
+  m.el.querySelector('.ev-title-row [data-act="star"]').addEventListener('click', e2 => { important = !important; e2.currentTarget.classList.toggle('on', important); pop(e2.currentTarget); });
   const sync = () => {
     m.el.querySelectorAll('.t').forEach(x => { x.style.display = f('allDay').checked ? 'none' : ''; });
     m.el.querySelector('.until').style.display = f('rep').value ? '' : 'none';
@@ -156,6 +165,7 @@ export function openEventEditor({ inst, start, end, allDay = false, calendarId, 
     };
     if (!isNew) out.id = ev.id;
     if (taskId && isNew) out.taskId = taskId;
+    if (important) out.important = true; else delete out.important;
     if (isAll) {
       out.start = f('sd').value;
       out.end = f('ed').value < f('sd').value ? f('sd').value : f('ed').value;

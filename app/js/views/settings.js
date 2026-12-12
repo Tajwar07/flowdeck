@@ -25,9 +25,9 @@ onCloud(c => { const sig = c.status + c.error; if (sig !== lastCloud) { lastClou
 const ACCENTS = ['#7c5cff', '#4c8dff', '#06b6d4', '#14b8a6', '#22c55e', '#f59e0b', '#f97316', '#f43f5e', '#ec4899', '#a855f7'];
 
 export const SHORTCUTS = [
-  ['Ctrl K', 'Command palette / search'], ['N', 'New task'], ['E', 'New event'], ['P', 'Plan my day'], ['/', 'Focus the quick-add box'],
-  ['1 – 7', 'Dashboard, My Day, Calendar, Timeline, Focus, Habits, Notes'], ['Esc', 'Close panel / dialog'], ['?', 'Show shortcuts'],
-  ['T / ← / →', 'Calendar: today / previous / next'], ['D W X M A', 'Calendar: day, week, work week, month, agenda'], ['Space', 'Focus: start / pause'],
+  ['Ctrl K', 'Command palette / search'], ['N', 'New task'], ['E', 'New event'], ['J', 'New diary entry'], ['P', 'Plan my day'], ['/', 'Focus the quick-add box'],
+  ['1 – 8', 'Dashboard, My Day, Calendar, Timeline, Focus, Habits, Notes, Diary'], ['Esc', 'Close panel / dialog'], ['?', 'Show shortcuts'],
+  ['T / ← / →', 'Calendar: today / previous / next'], ['D W X M Y A', 'Calendar: day, week, work week, month, year, agenda'], ['F', 'Calendar: fit all 24 hours'], ['Space', 'Focus: start / pause'],
 ];
 
 export default {
@@ -70,6 +70,7 @@ export default {
           <select name="dayEnd">${Array.from({ length: 24 }, (_, i) => i + 1).map(i => `<option value="${i}" ${s.dayEnd === i ? 'selected' : ''}>${String(i).padStart(2, '0')}:00</option>`).join('')}</select></div></div>
         ${sw('autoMyDay', s.autoMyDay, 'Show due & overdue tasks in My Day', 'Like Outlook’s “today” view — nothing due slips through')}
         ${sw('newOnTop', s.newOnTop, 'Add new tasks to the top of lists')}
+        ${sw('urgencyGlow', s.urgencyGlow !== false, 'Urgency glow', 'Tasks glow warmer and brighter as their deadline gets closer')}
         ${sw('confetti', s.confetti, 'Celebrations', 'Confetti when you complete tasks and clear your day')}
         ${sw('sounds', s.sounds, 'Sounds', 'Soft chimes for completions, timers and reminders')}
       </section>
@@ -105,7 +106,27 @@ export default {
         <div class="callout">${icon('info', 16)}<div><b>Subscriptions are one-way.</b> Calendars added with a link (Outlook “Publish a calendar”, Google “secret iCal address”) only come <i>into</i> Flowdeck and refresh automatically. For two-way sync use <b>Google Calendar</b> in Online sync above${store.noServer ? '' : ' or <b>Microsoft 365</b>'} (or Export .ics).</div></div>
       </section>
 
-      <section class="card set-card" style="--i:5">
+      <section class="card set-card wp-card" style="--i:5">
+        <h3>${icon('monitor', 17)}Desktop wallpaper</h3>
+        <p class="muted small">Put your day on your desktop with <b>Wallpaper Engine</b> (on Steam): the time, what’s next, today’s schedule, the week ahead, and tasks that glow as their deadlines get close.</p>
+        <div class="set-row"><div><b>Live updates</b><span>${cloudConfig() ? 'On. The wallpaper checks your Google script for changes every few minutes.' : 'Off. Without Online sync, the wallpaper shows a snapshot of your data from when you download it.'}</span></div><span class="badge ${cloudConfig() ? 'ok' : 'soft'}">${cloudConfig() ? 'Live' : 'Snapshot'}</span></div>
+        <div class="btn-row">
+          <button class="btn btn-primary" data-act="wallpaper">${icon('download', 15)}Download wallpaper</button>
+          <button class="btn btn-ghost" data-act="wallpaper-preview">${icon('monitor', 15)}Preview</button>
+          <button class="btn btn-ghost" data-act="wallpaper-html">${icon('download', 15)}Just the HTML file</button>
+        </div>
+        <details class="howto"><summary>${icon('info', 14)}How to install it</summary>
+          <ol class="steps-ol">
+            <li>Unzip <b>flowdeck-wallpaper.zip</b>. You get a folder called <b>flowdeck</b>.</li>
+            <li>Move that folder into Wallpaper Engine’s <b>projects\\myprojects</b> folder. Usually that’s <code>C:\\Program Files (x86)\\Steam\\steamapps\\common\\wallpaper_engine\\projects\\myprojects</code>.</li>
+            <li>Restart Wallpaper Engine. <b>Flowdeck</b> appears in your installed wallpapers; pick it, then adjust its size, position and colours on the right.</li>
+          </ol>
+          <p class="muted small">Or: in Wallpaper Engine choose <b>Wallpaper Editor → Create Wallpaper</b> and drag in the HTML file (from “Just the HTML file”).</p>
+        </details>
+        ${cloudConfig() ? `<div class="callout warn">${icon('alert', 16)}<div>The wallpaper contains your <b>device link</b>, so it can read and change your Flowdeck data. Keep it to yourself: don’t share it or upload it to the Steam Workshop. If it ever leaks, use <b>Change my key</b> under Online sync.</div></div>` : ''}
+      </section>
+
+      <section class="card set-card" style="--i:6">
         <h3>${icon('database', 17)}Your data</h3>
         <div class="set-row"><div><b>Storage</b><span>${[
           cloudConfig() ? 'Synced online to your Google Drive (folder “Flowdeck”), with a dated backup every day (last 14 kept).' : '',
@@ -121,7 +142,7 @@ export default {
         <div class="danger-zone"><button class="btn btn-ghost danger" data-act="reset">${icon('trash', 15)}Erase everything</button></div>
       </section>
 
-      <section class="card set-card" style="--i:6">
+      <section class="card set-card" style="--i:7">
         <h3>${icon('keyboard', 17)}Keyboard shortcuts</h3>
         <div class="kb">${SHORTCUTS.map(([k, d]) => `<div><span>${k.split(' ').map(x => (x.length <= 6 ? `<kbd>${x}</kbd>` : x)).join(' ')}</span><span>${d}</span></div>`).join('')}</div>
       </section>
@@ -158,6 +179,16 @@ function onClick(e) {
         { label: `Events only (${evs.length})`, icon: 'calendar', fn: () => download(`flowdeck-${today()}.ics`, eventsToICS(evs), 'text/calendar') },
         { label: `Events + task due dates (${evs.length + tasks.length})`, icon: 'check-circle', fn: () => download(`flowdeck-${today()}.ics`, eventsToICS(evs, tasks), 'text/calendar') },
       ]);
+      break;
+    }
+    case 'wallpaper': case 'wallpaper-html': case 'wallpaper-preview': {
+      const html = b.dataset.act === 'wallpaper-html', prev = b.dataset.act === 'wallpaper-preview';
+      b.disabled = true;
+      import('../wallpaper.js')
+        .then(m => (prev ? m.previewWallpaper() : m.downloadWallpaper(html ? 'html' : 'zip')))
+        .then(() => { if (!prev) toast(html ? 'Wallpaper page downloaded' : 'Wallpaper downloaded. Unzip it into Wallpaper Engine’s myprojects folder.', { type: 'success', icon: 'monitor', timeout: 7000 }); })
+        .catch(err => toast(`Couldn’t build the wallpaper: ${err.message}`, { type: 'error' }))
+        .finally(() => { b.disabled = false; });
       break;
     }
     case 'export': exportBackup(); break;

@@ -6,7 +6,9 @@ import { icon, LOGO } from './icons.js';
 import { toast, modal, menu, confetti, promptDialog, swatchesHTML, bindSwatches } from './ui.js';
 import { seedDemo, stripDemo } from './seed.js';
 import { openTask, panelUpdate, panelTick } from './panel.js';
-import { openQuickAdd } from './quickadd.js';
+import { openTaskEditor } from './taskeditor.js';
+import { openDiaryEditor } from './diaryeditor.js';
+import { refreshUrgency } from './taskrow.js';
 import { openPalette, registerActions } from './palette.js';
 import { openPlanner } from './planner.js';
 import { openEventEditor } from './eventeditor.js';
@@ -20,15 +22,16 @@ import { handleDeviceLink } from './views/cloudsettings.js';
 import * as F from './focus-engine.js';
 import dashboard from './views/dashboard.js';
 import tasks, { iconPicker } from './views/tasks.js';
-import calendar, { gotoDate } from './views/calendar.js';
+import calendar, { gotoDate, showCalView } from './views/calendar.js';
 import timeline from './views/timeline.js';
 import focus from './views/focus.js';
 import habits from './views/habits.js';
 import notes, { openNote } from './views/notes.js';
+import diary from './views/diary.js';
 import settings, { exportBackup, SHORTCUTS } from './views/settings.js';
 
-const ROUTES = { dashboard, tasks, calendar, timeline, focus, habits, notes, settings };
-let current = null, currentKey = '', navToken = 0, themeSig = '', lastDay = today();
+const ROUTES = { dashboard, tasks, calendar, timeline, focus, habits, notes, diary, settings };
+let current = null, currentKey = '', navToken = 0, themeSig = '', lastDay = today(), ticks = 0;
 
 /* ---------------------------------------------------------------- theme */
 function applyTheme(force = false) {
@@ -113,6 +116,7 @@ function renderSidebar() {
     ${['myday', 'important', 'planned', 'all'].map(k => item('tasks/' + k, M.SMART[k].name, icon(M.SMART[k].icon, 18), M.countFor(k), M.SMART[k].color, k === 'myday' || k === 'important' ? `data-drop="${k}"` : '')).join('')}
     <div class="nav-title"><span>Planner</span></div>
     ${item('calendar', 'Calendar', icon('calendar', 18), 0, '#4cc3ff')}
+    ${item('diary', 'Diary', icon('book', 18), 0, '#f7b955')}
     ${item('timeline', 'Timeline', icon('gantt', 18), 0, '#9b87ff')}
     ${item('focus', 'Focus', icon('timer', 18), 0, '#ff6b9a', focusOn ? 'data-live="1"' : '')}
     ${item('habits', 'Habits', icon('flame', 18), habitsLeft, '#ff9f43')}
@@ -232,7 +236,7 @@ function renderTopbar() {
     switch (b.dataset.act) {
       case 'palette': openPalette(); break;
       case 'plan': openPlanner(); break;
-      case 'newtask': openQuickAdd(quickDefaults()); break;
+      case 'newtask': openTaskEditor(quickDefaults()); break;
       case 'theme': toggleTheme(e); break;
       case 'gofocus': location.hash = '#/focus'; break;
       case 'sidebar': document.body.classList.toggle('sb-open'); break;
@@ -309,7 +313,7 @@ function shortcutsDialog() {
   modal({ title: 'Keyboard shortcuts', className: 'modal-sm', body: `<div class="kb">${SHORTCUTS.map(([k, d]) => `<div><span>${k.split(' ').map(x => (x.length <= 6 ? `<kbd>${x}</kbd>` : x)).join(' ')}</span><span>${d}</span></div>`).join('')}</div>` });
 }
 
-const NUM_ROUTES = ['#/dashboard', '#/tasks/myday', '#/calendar', '#/timeline', '#/focus', '#/habits', '#/notes'];
+const NUM_ROUTES = ['#/dashboard', '#/tasks/myday', '#/calendar', '#/timeline', '#/focus', '#/habits', '#/notes', '#/diary'];
 document.addEventListener('keydown', e => {
   if (e.defaultPrevented) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); return; }
@@ -317,11 +321,12 @@ document.addEventListener('keydown', e => {
   if (document.querySelector('#layer .overlay:not(.out), .menu, .popover')) return;
   if (current?.onKey?.(e)) return;
   const k = e.key;
-  if (k === 'n' || k === 'N') { e.preventDefault(); openQuickAdd(quickDefaults()); }
+  if (k === 'n' || k === 'N') { e.preventDefault(); openTaskEditor(quickDefaults()); }
   else if (k === 'e' || k === 'E') { e.preventDefault(); openEventEditor({}); }
+  else if (k === 'j' || k === 'J') { e.preventDefault(); openDiaryEditor(); }
   else if (k === 'p' || k === 'P') { e.preventDefault(); openPlanner(); }
   else if (k === '?') shortcutsDialog();
-  else if (/^[1-7]$/.test(k)) location.hash = NUM_ROUTES[+k - 1];
+  else if (/^[1-8]$/.test(k)) location.hash = NUM_ROUTES[+k - 1];
 });
 
 /* ---------------------------------------------------------- onboarding */
@@ -414,6 +419,7 @@ async function boot() {
     panelTick();
     try { current?.tick?.(); } catch (e) { console.error(e); }
     if (today() !== lastDay) { lastDay = today(); renderSidebar(); current?.update?.({ source: 'midnight' }); }
+    if (++ticks % 30 === 0) refreshUrgency(); // urgency builds as time passes: brighten the glow
   }, 1000);
   setInterval(() => checkReminders(openTask), 20000);
   setTimeout(() => checkReminders(openTask), 2500);
@@ -433,7 +439,7 @@ async function boot() {
   registerActions({
     plan: openPlanner, focusToggle: F.toggle, toggleTheme: () => toggleTheme(), syncAll: () => syncAll(), exportBackup,
     msSync: () => (cloudConfig() || store.state.ms.enabled ? syncEverything() : (location.hash = '#/settings')),
-    shortcuts: shortcutsDialog, gotoDate,
+    shortcuts: shortcutsDialog, gotoDate, calView: showCalView,
     newNote: () => { location.hash = '#/notes'; setTimeout(() => openNote(), 200); },
     openNote: id => { location.hash = '#/notes'; setTimeout(() => openNote(id), 200); },
   });

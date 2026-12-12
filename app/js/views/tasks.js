@@ -119,6 +119,34 @@ function bucket(t) {
   return ['f', 'Later'];
 }
 
+/**
+ * Put subtasks under their head task (in the current sort order). A subtask
+ * whose head task isn't in this view shows on its own, with a "part of" label.
+ */
+export function nest(list) {
+  const inView = new Set(list.map(t => t.id));
+  const kids = new Map(), roots = [];
+  for (const t of list) {
+    if (t.parentId && inView.has(t.parentId) && t.parentId !== t.id) { if (!kids.has(t.parentId)) kids.set(t.parentId, []); kids.get(t.parentId).push(t); }
+    else roots.push(t);
+  }
+  const out = [], seen = new Set();
+  const walk = (t, depth) => {
+    if (seen.has(t.id)) return;
+    seen.add(t.id);
+    const ch = kids.get(t.id) || [];
+    out.push({ k: t.id, t, depth, hasKids: ch.length > 0 });
+    if (!t.collapsed) for (const c of ch) walk(c, Math.min(depth + 1, 6));
+  };
+  for (const t of roots) walk(t, 0);
+  for (const t of list) if (!seen.has(t.id) && !hiddenUnderCollapsed(t, inView)) walk(t, 0); // loops in bad data
+  return out;
+}
+function hiddenUnderCollapsed(t, inView) {
+  for (let p = t.parentId && M.task(t.parentId), n = 0; p && n < 20; p = p.parentId && M.task(p.parentId), n++) if (inView.has(p.id) && p.collapsed) return true;
+  return false;
+}
+
 function renderList(body, open, done, prefs) {
   if (!body.querySelector('.tl')) body.innerHTML = '<div class="tl"></div><div class="empty-host"></div>';
   const items = [];
@@ -137,7 +165,7 @@ function renderList(body, open, done, prefs) {
         if (label !== last) { items.push({ k: 'h:' + label, header: label, over: label === 'Overdue' }); last = label; }
         items.push({ k: t.id, t });
       }
-    } else for (const t of open) items.push({ k: t.id, t });
+    } else for (const it of nest(open)) items.push(it);
     if (done.length) {
       items.push({ k: 'h:done', header: `Completed`, count: done.length, toggle: true });
       if (!collapsedDone) for (const t of done.slice(0, 150)) items.push({ k: t.id, t });
@@ -149,7 +177,7 @@ function renderList(body, open, done, prefs) {
     key: it => it.k,
     render: it => it.header
       ? `<div class="group-h ${it.toggle ? 'toggle' : ''} ${it.over ? 'over' : ''} ${it.toggle && !collapsedDone ? 'open' : ''}" ${it.toggle ? 'data-act="toggle-done"' : ''}>${it.toggle ? icon('chev-r', 14) : ''}<span>${esc(it.header)}</span>${it.count ? `<span class="count">${it.count}</span>` : ''}</div>`
-      : taskRowHTML(it.t, { showList, draggable: true }),
+      : taskRowHTML(it.t, { showList, draggable: true, depth: it.depth || 0, hasKids: !!it.hasKids, collapsed: !!it.t.collapsed, nested: (it.depth || 0) > 0 }),
   });
   const empty = body.querySelector('.empty-host');
   const e = EMPTY[M.SMART[key] ? key : 'list'];

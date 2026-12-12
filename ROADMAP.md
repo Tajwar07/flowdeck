@@ -73,6 +73,25 @@ Each feature below has a reason behind it. The last column says how to push each
 **Next in this area:**
 - **Google Tasks** two-way sync (its API has no repeats, reminders or stars, so those stay Flowdeck-only).
 - **Reminders on iPhone when Flowdeck is closed.** Today, events synced to Google Calendar notify you through the Google Calendar app. Task reminders need web push, which needs a push service.
+
+### Phase 1b: planning and reflection (done)
+
+**Built and tested** (86 automated tests in total; 17 cover these features):
+
+| Part | Status |
+| --- | --- |
+| **Calendar** | Year view with busy shading, important-day rings and a "coming up" list; fit all 24 hours on screen; the all-day row lines up with the hour grid; diary entries and tasks on every view (all day when there's no time). |
+| **Urgency** | A curve per task from when it was added (or its start date) to its deadline, with presets or a custom drag. It drives a glow on task rows, calendar chips and the wallpaper, and refreshes every 30 seconds, so it works for deadlines minutes away. |
+| **New task window** | Every field up front, with typed shortcuts filling them in, plus subtasks and the urgency curve. |
+| **Head tasks** | Nested subtasks, any depth: indented lists with folding, roll-up progress, a breadcrumb in the panel, and moves and deletes that carry the subtasks along. |
+| **Diary** | A page per day of what you did (entries, completed tasks, focus time), with a one-line entry box that understands past dates and time ranges. |
+| **Desktop wallpaper** | A Wallpaper Engine project generated from Settings: live through online sync (read-only), or a snapshot without it. |
+
+**Next in this area:**
+- A **read-only key** for the wallpaper, so the file on your PC can't change your data (needs a small script update and redeploy).
+- Urgency in **sorting**: an "Urgency" sort, and urgency as a factor in Plan my day.
+- Head tasks on the **Timeline** as roll-up bars spanning their subtasks.
+
 ### Phase 2: works in the background (M)
 - **Start with Windows:** an optional setting that adds a shortcut to the Startup folder, running the server silently (`pythonw`).
 - **Reminders while the window is closed:** the server sends Windows notifications, so you aren't relying on an open tab.
@@ -121,7 +140,7 @@ Only if you want it, using your own Claude API key stored on your computer. Noth
 - **More customisation:** custom fields on tasks, saved filters as smart lists, and dashboard widget sizes.
 
 ### Suggested next sprint (in this order)
-1. **Go online:** publish to GitHub Pages, connect your Google account, add your iPhone (README → Use it online). Then fix whatever the first real connection turns up.
+1. **iPhone:** link the phone, then polish the phone layout and home-screen app based on real use.
 2. Phase 3 **weekly review**.
 3. **Google Tasks** sync, if you want your tasks in Google's apps too.
 4. Phase 2 **start with Windows and background reminders** (local version).

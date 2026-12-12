@@ -2,8 +2,11 @@
 import { store } from './store.js';
 import { uid, today, dstr, pdate, addDays, addDaysStr, diffDays, combine, startOfDay, daysInMonth, round15, nextMonday } from './util.js';
 import { expand } from './ics.js';
+import { urgencyAt } from './urgency.js';
 
 export const S = () => store.state;
+/** How pressing a task is now (see urgency.js). */
+export const urgency = (t, now = Date.now()) => urgencyAt(t, now);
 
 export const PRIO = [
   { v: 0, name: 'None', short: '—', color: 'var(--p0)' },
@@ -46,8 +49,48 @@ export const isImportant = t => !!t.important || t.priority >= 3;
 export function quadrant(t) { const u = isUrgent(t), i = isImportant(t); return u && i ? 1 : i ? 2 : u ? 3 : 4; }
 export function progress(t) {
   if (isDone(t)) return 100;
+  const sub = subtaskCount(t);
+  if (sub) return Math.round((sub.done / sub.total) * 100);
   if (t.steps?.length) return Math.round((t.steps.filter(s => s.done).length / t.steps.length) * 100);
   return t.progress || 0;
+}
+
+/* ---------------------------------------------------- head tasks & subtasks */
+export const children = id => S().tasks.filter(t => t.parentId === id);
+export function descendants(id, tasks = S().tasks) {
+  const out = [], seen = new Set([id]);
+  const walk = pid => { for (const t of tasks) if (t.parentId === pid && !seen.has(t.id)) { seen.add(t.id); out.push(t); walk(t.id); } };
+  walk(id);
+  return out;
+}
+/** Head tasks above t, outermost first. */
+export function ancestors(t) {
+  const out = [], seen = new Set();
+  let p = t?.parentId ? task(t.parentId) : null;
+  while (p && !seen.has(p.id)) { out.unshift(p); seen.add(p.id); p = p.parentId ? task(p.parentId) : null; }
+  return out;
+}
+/** Can `childId` be placed under `parentId` (no loops)? */
+export function canParent(childId, parentId) {
+  if (!parentId) return true;
+  if (childId === parentId) return false;
+  return !descendants(childId).some(d => d.id === parentId);
+}
+/** All subtasks at every level: { done, total } or null if none. */
+export function subtaskCount(t) {
+  const all = descendants(t.id);
+  return all.length ? { done: all.filter(isDone).length, total: all.length } : null;
+}
+/** Complete a head task together with all its open subtasks. */
+export function completeTree(id) {
+  store.update(s => {
+    const now = Date.now();
+    for (const t of [s.tasks.find(x => x.id === id), ...descendants(id, s.tasks)]) {
+      if (!t || t.status === 'done') continue;
+      stopTimerOn(t);
+      t.status = 'done'; t.completedAt = now; t.updatedAt = now;
+    }
+  }, { id, source: 'toggle' });
 }
 export const tracked = t => (t.tracked || 0) + (t.timerStartedAt ? (Date.now() - t.timerStartedAt) / 1000 : 0);
 export const runningTask = () => S().tasks.find(t => t.timerStartedAt);
@@ -112,11 +155,14 @@ export function blankTask(p = {}, s = S()) {
     notes: '', priority: 0, important: false, status: 'todo', myDay: null,
     due: null, dueTime: null, start: null, reminder: null, remindedAt: null,
     repeat: '', repeatInterval: 1, estimate: null, tracked: 0, timerStartedAt: null,
-    steps: [], tags: [], dependsOn: [], progress: 0, when: '',
+    steps: [], tags: [], dependsOn: [], progress: 0, when: '', parentId: null,
     createdAt: Date.now(), updatedAt: Date.now(), completedAt: null, order,
     ...p,
   };
   t.title = (t.title || 'Untitled task').trim();
+  const parent = t.parentId ? s.tasks.find(x => x.id === t.parentId) : null;
+  if (t.parentId && !parent) t.parentId = null;
+  if (parent && !p.listId) t.listId = parent.listId; // subtasks live with their head task
   if (!s.lists.some(l => l.id === t.listId)) t.listId = 'inbox';
   return t;
 }
@@ -129,12 +175,15 @@ export function newTask(p = {}) {
 }
 
 export function updateTask(id, patch, meta = {}) {
+  if ('parentId' in patch && !canParent(id, patch.parentId)) patch = { ...patch, parentId: task(id)?.parentId ?? null };
   store.update(s => {
     const t = s.tasks.find(x => x.id === id);
     if (!t) return;
+    const movedList = 'listId' in patch && patch.listId !== t.listId;
     Object.assign(t, patch);
     if (t.start && t.due && t.start > t.due) t.due = t.start;
     t.updatedAt = Date.now();
+    if (movedList) for (const d of descendants(id, s.tasks)) { d.listId = t.listId; d.updatedAt = t.updatedAt; } // subtasks move along
   }, { id, ...meta });
 }
 
@@ -207,13 +256,21 @@ export function setStatus(id, status) {
 /** Remove a task and every reference to it from state `s` (inside store.update). */
 export function removeTaskIn(s, id) {
   s.tasks = s.tasks.filter(t => t.id !== id);
-  for (const t of s.tasks) if (t.dependsOn?.includes(id)) t.dependsOn = t.dependsOn.filter(x => x !== id);
+  for (const t of s.tasks) {
+    if (t.dependsOn?.includes(id)) t.dependsOn = t.dependsOn.filter(x => x !== id);
+    if (t.parentId === id) t.parentId = null; // subtasks deleted elsewhere (e.g. by sync) become top-level
+  }
   for (const e of s.events) if (e.taskId === id) e.taskId = null;
+  for (const e of s.diary || []) if (e.taskId === id) e.taskId = null;
   if (s.focus.taskId === id) s.focus.taskId = null;
 }
 
+/** Delete a task together with all its subtasks. */
 export function deleteTask(id) {
-  store.update(s => removeTaskIn(s, id), { id, source: 'delete' });
+  store.update(s => {
+    for (const d of descendants(id, s.tasks).reverse()) removeTaskIn(s, d.id);
+    removeTaskIn(s, id);
+  }, { id, source: 'delete' });
 }
 
 export function duplicateTask(id) {
@@ -478,6 +535,31 @@ export function saveHabit(hb) {
     else s.habits.push({ id: uid(), log: {}, target: 7, createdAt: Date.now(), ...hb });
   });
 }
+/* ================================================================ diary */
+/** Diary entries for a day, all-day ones first, then by time. */
+export function diaryOn(ds) {
+  return (S().diary || []).filter(e => e.date === ds).sort((a, b) => (a.time ? 1 : 0) - (b.time ? 1 : 0) || (a.time || '').localeCompare(b.time || '') || a.createdAt - b.createdAt);
+}
+export function saveDiary(e) {
+  const id = e.id || uid();
+  store.update(s => {
+    const ex = s.diary.find(x => x.id === id);
+    const now = Date.now();
+    if (ex) Object.assign(ex, e, { updatedAt: now });
+    else s.diary.push({ id, date: today(), time: null, end: null, title: '', notes: '', tags: [], mood: null, taskId: null, createdAt: now, updatedAt: now, ...e, id });
+  }, { source: 'diary' });
+  return id;
+}
+export function deleteDiary(id) { store.update(s => { s.diary = s.diary.filter(e => e.id !== id); }, { source: 'diary' }); }
+/** A diary entry as a calendar-style span: timed if it has a time, all day otherwise. */
+export function diarySpan(e) {
+  if (!e.time) return { allDay: true, start: pdate(e.date), end: addDays(pdate(e.date), 1) };
+  const start = combine(e.date, e.time);
+  let end = e.end ? combine(e.date, e.end) : new Date(start.getTime() + 30 * 60e3);
+  if (end <= start) end = new Date(start.getTime() + 30 * 60e3);
+  return { allDay: false, start, end };
+}
+
 export function saveNote(n) {
   const id = n.id || uid();
   store.update(s => {
