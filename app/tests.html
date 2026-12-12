@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Flowdeck · tests</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <style>
+    body { margin: 0; padding: 28px 32px; font: 14px/1.5 'Segoe UI', system-ui, sans-serif; background: #0d0b16; color: #ece9f7; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    p.sub { color: #8d86ab; margin: 0 0 18px; }
+    .sum { display: inline-block; padding: 6px 12px; border-radius: 20px; font-weight: 700; margin-bottom: 14px; }
+    .sum.ok { background: #2ed3a022; color: #2ed3a0; } .sum.bad { background: #ff6b6b22; color: #ff6b6b; } .sum.run { background: #7c5cff22; color: #9b87ff; }
+    .t { padding: 7px 12px; border-radius: 10px; margin: 3px 0; background: #17142a; display: grid; grid-template-columns: 22px 1fr auto; gap: 8px; }
+    .t.fail { background: #2a1420; }
+    .t .ms { color: #8d86ab; font-size: 12px; }
+    pre { grid-column: 2 / -1; margin: 6px 0 0; white-space: pre-wrap; color: #ffb4b4; font-size: 12.5px; }
+  </style>
+</head>
+<body>
+  <h1>Flowdeck tests</h1>
+  <p class="sub">Sync engines against simulated Microsoft Graph, Google Calendar, Google Drive and the real backend script. Runs in memory: your data is never touched.</p>
+  <div id="sum" class="sum run">Running…</div>
+  <div id="out"></div>
+  <script type="module">
+    import { store } from './js/store.js';
+    store.memoryOnly(); // before anything else: never save test data
+    // keep this browser's own Flowdeck settings (online sync link etc.) safe from the tests
+    const saved = Object.keys(localStorage).filter(k => k.startsWith('flowdeck:')).map(k => [k, localStorage.getItem(k)]);
+    const suites = [['Microsoft 365', './js/tests/mssync.test.js'], ['Online sync & Google Calendar', './js/tests/cloud.test.js']];
+    const tests = [];
+    for (const [name, path] of suites) for (const t of (await import(path)).tests) tests.push({ ...t, name: `${name} › ${t.name}` });
+    const out = document.getElementById('out'), sum = document.getElementById('sum');
+    const results = [];
+    const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+    for (const t of tests) {
+      const t0 = performance.now();
+      let err = null;
+      try { await t.fn(); } catch (e) { err = e; }
+      const ms = Math.round(performance.now() - t0);
+      results.push({ name: t.name, ok: !err, error: err ? (err.stack || err.message) : null, ms });
+      out.insertAdjacentHTML('beforeend', `<div class="t ${err ? 'fail' : ''}"><span>${err ? '✗' : '✓'}</span><span>${esc(t.name)}</span><span class="ms">${ms} ms</span>${err ? `<pre>${esc(err.message)}\n${esc((err.stack || '').split('\n').slice(1, 4).join('\n'))}</pre>` : ''}</div>`);
+    }
+    for (const k of Object.keys(localStorage)) if (k.startsWith('flowdeck:')) localStorage.removeItem(k);
+    for (const [k, v] of saved) localStorage.setItem(k, v);
+    const failed = results.filter(r => !r.ok).length;
+    sum.className = 'sum ' + (failed ? 'bad' : 'ok');
+    sum.textContent = failed ? `${failed} of ${results.length} failed` : `All ${results.length} passed`;
+    window.__results = results;
+  </script>
+</body>
+</html>

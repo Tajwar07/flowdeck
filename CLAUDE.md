@@ -1,0 +1,51 @@
+# Flowdeck: notes for Claude
+
+A local productivity dashboard. See README.md for features and ROADMAP.md for the plan and its order.
+
+## Run and test
+- Start: `python server.py` (port 5180). In the desktop app, use `.claude/launch.json` → config `flowdeck` with the preview tools.
+- **Never test against the user's real data.** Use the `flowdeck-test` config (port 5190, data in `data-test/`) or `flowdeck-static` (port 5195, `--static`: files only, like GitHub Pages). Open them in a new browser tab. Delete `data-test/` afterwards.
+- Automated tests: open `/tests.html` on the test server and read `window.__results`. They run in memory (`store.memoryOnly()`), against `js/tests/fakegraph.js`, `fakegoogle.js` and `gassim.js` (the real `backend/Code.gs` in simulated Apps Script). Keep them green.
+- **No build step and no dependencies.** Plain ES modules; Python standard library only. Keep it that way unless the user agrees otherwise. Vendor any library into `app/vendor/`.
+- After editing JS or CSS, **reload the page** (`location.reload()`). Changing only the hash does not reload modules.
+- If the preview pane is hidden, `requestAnimationFrame` is throttled. Animations then look frozen in screenshots, so show the pane before judging visuals.
+- Test data lives in `data/` (git-ignore it). Delete `data/` to see the first-run welcome screen again.
+
+## Architecture
+- `server.py`: static files from `app/`.
+  - `GET/PUT /api/data` reads and writes `data/db.json`, writing atomically, with daily backups (30 kept).
+  - `/api/feed?url=` is the ICS proxy.
+  - The API requires the header `X-Flowdeck: 1`, a localhost Host and the app's own Origin. The feed proxy refuses non-http(s) and loopback targets.
+- `app/js/store.js`: the single state object.
+  - `store.update(fn, meta)` mutates the state, notifies subscribers, saves to the server after 450 ms, and mirrors to localStorage.
+  - `snapshot()`/`restore()` handle undo. `migrate()` upgrades old data: **bump it when the schema changes**.
+- `app/js/model.js` (`M`): all domain logic (tasks, smart lists, recurrence, events, scheduling, statistics). Views call `M.*`; they never edit the state ad hoc.
+- `app/js/main.js`: the shell, which covers the router (`#/view/params`), sidebar, top bar, global keys, the 1 s tick and boot.
+- `app/js/views/*.js`: each exports `{ mount(host, params), update(meta), tick(), onKey(e), unmount() }`. `update` must be **incremental**:
+  - Use `patchList` (keyed diff with FLIP) from `util.js`.
+  - Skip work when `meta.source === 'panel-text'` (typing in the detail panel).
+- Shared UI comes from these files:
+  - `ui.js`: modal, menu, popover, toast, confirmDialog, confetti, the Escape layer stack.
+  - `taskrow.js`: the task row and check animation.
+  - `panel.js`: the task detail panel.
+  - `quickadd.js` and `nlp.js`: the quick-add parser.
+  - `palette.js`: Ctrl K.
+  - `planner.js`: Plan my day.
+  - `gantt.js`: the timeline engine.
+  - `ics.js`: parsing, recurrence expansion and export.
+  - `focus-engine.js`, `reminders.js`, `feeds.js`, `eventeditor.js`.
+- Sync:
+  - `cloud.js` + `merge.js`: online sync through the user's Apps Script (`app/backend/Code.gs`, deployed as a web app; text/plain POST with a key). Each device keeps a base copy and merges three-way.
+  - `gsync.js`: Google Calendar via the script's `api` pass-through, holding the script's lease. `mssync.js`/`msgraph.js`: Microsoft 365, local server only.
+  - Synced items carry `g`/`ms` metadata with a `base` (the remote version last agreed on). Dirty = differs from base. Pull before push. Never re-import an item whose id is still in the deletion index.
+- Hosting: GitHub Pages publishes `app/` (`.github/workflows/pages.yml`). Use relative URLs (the app lives under `/flowdeck/`). `store.noServer` is true there. `sw.js` is network-first and only registers on https.
+- CSS:
+  - `base.css` holds the tokens (`--accent`, `--p0..4`, `--ease`, `--spring`), layout and components.
+  - `tasks.css`, `calendar.css` (calendar, timeline and Gantt) and `views.css` hold page styles.
+
+## Conventions
+- Every animation must respect `motionOK()` and `[data-motion="reduced"]` / `prefers-reduced-motion`.
+- Dates are stored as `YYYY-MM-DD` strings (task `due`/`start`); times as `HH:MM`; events use ISO timestamps (all-day events use date strings). Use the `util.js` helpers (`dstr`, `pdate`, `relDay`, `relDayLower` for mid-sentence use, `fmtDur`, `plural`).
+- Escape all user text with `esc()` before putting it into HTML.
+- UI copy is short and friendly, in sentence case.
+- Icons come from `icons.js` → `icon(name, size)`.

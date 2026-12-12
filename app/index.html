@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-motion="full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#090b12">
+  <meta name="color-scheme" content="dark light">
+  <title>Flowdeck</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Flowdeck">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="format-detection" content="telephone=no">
+  <script>
+    // Apply theme + accent before first paint so there is no flash.
+    (function () {
+      try {
+        var p = JSON.parse(localStorage.getItem('flowdeck:prefs') || '{}');
+        var t = p.theme === 'auto' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : (p.theme || 'dark');
+        var r = document.documentElement;
+        r.dataset.theme = t;
+        r.dataset.motion = p.motion === 'reduced' ? 'reduced' : 'full';
+        if (p.accent && /^#[0-9a-f]{6}$/i.test(p.accent)) {
+          r.style.setProperty('--accent', p.accent);
+          var n = parseInt(p.accent.slice(1), 16);
+          r.style.setProperty('--accent-rgb', (n >> 16 & 255) + ',' + (n >> 8 & 255) + ',' + (n & 255));
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/tasks.css">
+  <link rel="stylesheet" href="css/calendar.css">
+  <link rel="stylesheet" href="css/views.css">
+</head>
+<body>
+  <div class="bg-orbs" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="app">
+    <aside id="sidebar" class="sidebar"></aside>
+    <main class="main">
+      <header id="topbar" class="topbar"></header>
+      <section id="view" class="view-host"></section>
+    </main>
+  </div>
+  <div class="sb-scrim" onclick="document.body.classList.remove('sb-open')"></div>
+  <div id="panel-host"></div>
+  <div id="layer"></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <canvas id="fx" aria-hidden="true"></canvas>
+  <div id="boot">
+    <div class="boot-mark">
+      <svg viewBox="0 0 32 32" width="56" height="56" aria-hidden="true"><defs><linearGradient id="bg-a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--accent)"/><stop offset="1" stop-color="#ff6b9a"/></linearGradient></defs><rect x="2" y="2" width="28" height="28" rx="9" fill="url(#bg-a)"/><path d="M9 11.5h10M9 16h14M9 20.5h7" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><circle cx="22.5" cy="20.5" r="2.4" fill="#fff"/></svg>
+      <span>Flowdeck</span>
+    </div>
+    <noscript><p style="margin-top:20px">Flowdeck needs JavaScript turned on.</p></noscript>
+  </div>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

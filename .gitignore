@@ -1,0 +1,11 @@
+# your personal data, backups and sign-ins (never commit these)
+data/
+data-test/
+*.tmp
+
+# local tool settings
+.claude/settings.local.json
+
+# Python
+__pycache__/
+*.pyc
