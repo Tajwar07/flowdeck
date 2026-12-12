@@ -82,6 +82,11 @@ On your laptop: Settings → Online sync → **Copy device link**, then send it 
 - Your Outlook (or any) calendar link keeps refreshing online too. The script fetches it.
 - The Web app address plus your key gives full access to your Flowdeck data and calendars, so treat the device link like a password.
 
+**Privacy**
+- **The GitHub address shows only the app, never your data.** Anyone who opens it gets an empty Flowdeck of their own, saved in their own browser.
+- **If a device link leaks,** go to Settings → Online sync → **Change my key**. It gives you an updated script to paste into Apps Script; after you deploy a new version, every old link stops working. Your other devices keep their changes, show **Enter the new key**, and sync again once they have it.
+- **To cut access off instantly,** open Apps Script → Deploy → Manage deployments → **Archive**. Nothing can reach your data until you deploy again.
+
 ---
 
 ## Your data

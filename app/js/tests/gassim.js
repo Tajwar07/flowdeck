@@ -45,13 +45,16 @@ class FakeDrive {
 /**
  * Load Code.gs with fake services.
  * Returns { call(bodyText) → reply object, drive, google, feeds, props }.
+ * Pass `from` (an earlier sim) to "redeploy" new code over the same project
+ * storage and Drive, like publishing a new version in Apps Script.
  */
-export async function loadGas({ key, google, codeText } = {}) {
+export async function loadGas({ key, google, codeText, from } = {}) {
   const src = codeText || await (await fetch('backend/Code.gs', { cache: 'no-store' })).text();
   const code = key ? src.replace("'PASTE-YOUR-KEY-HERE'", JSON.stringify(key)) : src;
-  const props = new Map();
-  const drive = new FakeDrive();
-  const feeds = new Map();
+  const props = from?.props || new Map();
+  const drive = from?.drive || new FakeDrive();
+  const feeds = from?.feeds || new Map();
+  google = google || from?.google;
   const respond = (code, text) => ({ getResponseCode: () => code, getContentText: () => text });
   const route = (url, opt = {}) => {
     const method = (opt.method || 'get').toUpperCase();

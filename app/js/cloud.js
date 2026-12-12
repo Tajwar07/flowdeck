@@ -133,10 +133,10 @@ export function cloudSync({ force = false } = {}) {
       await pull({ force });
       await push();
       lastPullAt = Date.now();
-      setCloud({ status: 'idle', lastSync: Date.now(), error: null });
+      setCloud({ status: 'idle', lastSync: Date.now(), error: null, errorCode: null });
       return true;
     } catch (err) {
-      setCloud({ status: err.code === 'offline' ? 'offline' : 'error', error: err.message });
+      setCloud({ status: err.code === 'offline' ? 'offline' : 'error', error: err.message, errorCode: err.code || null });
       return false;
     }
   })().finally(() => {
@@ -163,7 +163,27 @@ export async function connectCloud(url, key) {
 
 export function disconnectCloud() {
   setCloudConfig(null);
-  setCloud({ status: 'off', error: null, lastSync: null });
+  setCloud({ status: 'off', error: null, errorCode: null, lastSync: null });
+}
+
+/**
+ * Switch this device to a new key (after the script was updated with it, here or
+ * on another device). Keeps everything else, including the merge base, so no
+ * changes are lost. Throws bad_key if the script doesn't have that key (yet).
+ */
+export async function updateKey(key) {
+  const cfg = cloudConfig();
+  if (!cfg) throw new CloudError('not_configured', 'Online sync is not set up on this device.');
+  key = key.trim();
+  let ping;
+  try { ping = await callCloud('ping', {}, { url: cfg.url, key }); }
+  catch (err) {
+    if (err.code === 'bad_key') throw new CloudError('bad_key', 'Your Google script doesn’t accept that key yet. Check that you pasted the updated script and deployed a “New version” (Deploy → Manage deployments → Edit).');
+    throw err;
+  }
+  setCloudConfig({ ...cfg, key, email: ping.email || cfg.email || null });
+  await cloudSync({ force: true });
+  return ping;
 }
 
 /** A link that sets up another device (it contains your key: share it only with yourself). */

@@ -4,7 +4,7 @@ import { store, blankState } from '../store.js';
 import * as M from '../model.js';
 import * as G from '../gsync.js';
 import { merge3way } from '../merge.js';
-import { setCloudTransport, setCloudConfig, connectCloud, disconnectCloud, cloudSync, cloud, CloudError } from '../cloud.js';
+import { setCloudTransport, setCloudConfig, connectCloud, disconnectCloud, cloudSync, cloud, CloudError, cloudConfig, updateKey } from '../cloud.js';
 import { combine, today, addDaysStr } from '../util.js';
 import { FakeGoogle, batchFor } from './fakegoogle.js';
 import { loadGas } from './gassim.js';
@@ -194,6 +194,34 @@ test('connect rejects the test (/dev) address and wrong keys', async () => {
     try { await connectCloud(URL_, 'wrong-key'); } catch (e) { e2 = e; }
     assert(e1 && /\/exec/.test(e1.message), '/dev rejected with a hint');
     assert(e2 && e2.code === 'bad_key', 'wrong key rejected');
+  } finally { cloudDone(); }
+});
+
+test('change key: old links stop working, nothing is lost, other devices re-key', async () => {
+  const KEY2 = 'f'.repeat(16) + 'e'.repeat(16) + 'd'.repeat(16);
+  let sim = await cloudSetup();
+  const viaSim = () => setCloudTransport(async (cfg, body) => sim.call(body));
+  try {
+    store.memoryOnly(blankState());
+    const id = M.newTask({ title: 'Before the change' });
+    await connectCloud(URL_, KEY);
+    // script not updated yet: switching is refused and the device keeps its old key
+    let early = null;
+    try { await updateKey(KEY2); } catch (e) { early = e; }
+    assert(early?.code === 'bad_key' && /New version/.test(early.message), 'explains what to do');
+    eq(cloudConfig().key, KEY, 'still on the old key');
+    // edited while the user updates the script
+    M.updateTask(id, { notes: 'written meanwhile' });
+    // user pastes the new script and deploys a new version: same storage, new key
+    sim = await loadGas({ key: KEY2, from: sim });
+    viaSim();
+    await cloudSync();
+    eq(cloud.errorCode, 'bad_key', 'old key is now refused');
+    await updateKey(KEY2);
+    eq([cloudConfig().key, cloud.status], [KEY2, 'idle']);
+    eq(req(sim, 'load', {}, KEY2).data.tasks[0].notes, 'written meanwhile', 'the change made in between reached the cloud');
+    eq(req(sim, 'load', {}, KEY).error, 'bad_key', 'anyone with an old link is locked out');
+    eq(req(sim, 'load', {}, KEY2).data.tasks[0].title, 'Before the change', 'data untouched');
   } finally { cloudDone(); }
 });
 

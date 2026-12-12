@@ -6,11 +6,12 @@ import { esc } from '../util.js';
 import { icon } from '../icons.js';
 import { modal, toast, confirmDialog, menu } from '../ui.js';
 import { stripDemo } from '../seed.js';
-import { cloud, cloudConfig, connectCloud, disconnectCloud, cloudSync, deviceLink, newKey, SCRIPT_URL_RE } from '../cloud.js';
+import { cloud, cloudConfig, connectCloud, disconnectCloud, cloudSync, deviceLink, newKey, updateKey, SCRIPT_URL_RE } from '../cloud.js';
 import * as G from '../gsync.js';
 import { ago } from './mssettings.js';
 
 const PENDING = 'flowdeck:pendingkey';
+const ROTATE = 'flowdeck:rotatekey'; // a new key made by "Change my key", until this device switches to it
 let logOpen = false;
 const isLocalHost = () => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 
@@ -51,7 +52,9 @@ export function cloudCardHTML(i) {
       <button class="btn btn-ghost btn-sm" data-cloud="sync" ${busy ? 'disabled' : ''}>${icon('refresh', 14)}Sync now</button>
       <button class="icon-btn sm" data-cloud="more" aria-label="More">${icon('more', 16)}</button>
     </div>
-    ${err && cloud.status !== 'offline' ? `<div class="callout warn">${icon('alert', 16)}<div>${esc(cloud.error || 'Online sync failed.')}</div></div>` : ''}
+    ${cloud.errorCode === 'bad_key' ? `<div class="callout warn">${icon('alert', 16)}<div><b>This device’s key no longer works.</b> It was probably changed on another device. Your changes are kept here; enter the new key (or open a new device link) and everything syncs again.
+        <div class="btn-row"><button class="btn btn-primary btn-sm" data-cloud="rekey">${icon('edit', 14)}Enter the new key</button></div></div></div>`
+      : err && cloud.status !== 'offline' ? `<div class="callout warn">${icon('alert', 16)}<div>${esc(cloud.error || 'Online sync failed.')}</div></div>` : ''}
     <div class="ms-cols">
       <div class="ms-col">
         <h4>${icon('calendar', 15)}Google Calendar</h4>
@@ -73,7 +76,8 @@ export function cloudCardHTML(i) {
         <h4>${icon('layers', 15)}Your other devices</h4>
         <p class="muted small">Open this device link on your iPhone (or another computer) and it joins automatically. It contains your private key, so only send it to yourself.</p>
         ${isLocalHost() ? `<label class="field"><span>Your Flowdeck web address</span><input class="input" name="publicUrl" placeholder="https://yourname.github.io/flowdeck/" value="${esc(store.state.settings.publicUrl || '')}"></label>` : ''}
-        <div class="btn-row"><button class="btn btn-ghost btn-sm" data-cloud="copy-link">${icon('copy', 14)}Copy device link</button></div>
+        <div class="btn-row"><button class="btn btn-ghost btn-sm" data-cloud="copy-link">${icon('copy', 14)}Copy device link</button><button class="btn btn-ghost btn-sm" data-cloud="rotate">${icon('refresh', 14)}Change my key</button></div>
+        <p class="muted small">Sent a link to the wrong place? <b>Change my key</b> makes every old link stop working.</p>
         <p class="muted small">On iPhone: open the link in Safari, then Share → <b>Add to Home Screen</b>.</p>
       </div>
     </div>
@@ -131,6 +135,16 @@ export async function onCloudClick(b, rerender) {
     }
     case 'held-yes': return G.resolveHeld(true);
     case 'held-no': return G.resolveHeld(false);
+    case 'rotate': return rotateDialog();
+    case 'rekey': {
+      // the key was changed on this device but not switched yet? try that first
+      const pending = localStorage.getItem(ROTATE);
+      if (pending) {
+        try { await updateKey(pending); localStorage.removeItem(ROTATE); toast('Switched to your new key. Syncing again.', { type: 'success', icon: 'cloud' }); rerender(); return; }
+        catch { /* not deployed yet, or changed elsewhere: ask */ }
+      }
+      return keyDialog(rerender);
+    }
     case 'copy-link': {
       const link = linkFor();
       if (!link) { toast('Enter your Flowdeck web address first (the GitHub Pages link).', { type: 'warn' }); return; }
@@ -139,6 +153,7 @@ export async function onCloudClick(b, rerender) {
       return;
     }
     case 'more': return menu(b, [
+      { label: 'Change my key…', icon: 'refresh', fn: () => rotateDialog() },
       { label: 'Show the script again', icon: 'edit', fn: () => setupDialog({ again: true }) },
       { label: 'Copy device link', icon: 'copy', fn: () => onCloudClick({ dataset: { cloud: 'copy-link' } }, rerender) },
       store.state.g.enabled ? { label: 'Turn off Google Calendar sync…', icon: 'cloud-off', fn: async () => {
@@ -167,6 +182,67 @@ async function fetchText(path) {
   const r = await fetch(path, { cache: 'no-store' });
   if (!r.ok) throw new Error(`Couldn’t load ${path}`);
   return r.text();
+}
+const scriptWithKey = async key => (await fetchText('backend/Code.gs')).replace("'PASTE-YOUR-KEY-HERE'", `'${key}'`);
+
+/* ---------------------------------------------------------- change key */
+/** Make a new key, have the user put it in their script, then switch this device over. */
+export async function rotateDialog() {
+  const cfg = cloudConfig();
+  if (!cfg) return;
+  let key = localStorage.getItem(ROTATE);
+  if (!key || key === cfg.key) { key = newKey(); localStorage.setItem(ROTATE, key); }
+  let script;
+  try { script = await scriptWithKey(key); } catch (err) { toast(err.message, { type: 'error' }); return; }
+  const m = modal({
+    title: 'Change your key', className: 'modal-lg ms-setup',
+    body: `
+      <p class="muted">A new key makes every old device link stop working, so anyone who got hold of one is cut off. It takes about 2 minutes, and your data stays exactly as it is.</p>
+      <ol class="ms-steps">
+        <li>Open your <b>Flowdeck</b> project in Apps Script.
+          <a class="btn btn-ghost btn-sm" href="https://script.google.com/home" target="_blank" rel="noopener noreferrer">${icon('external', 14)}Open Apps Script</a></li>
+        <li>Open <b>Code.gs</b>, select everything and paste the updated script. It has your new key inside. Press <kbd>Ctrl S</kbd> to save.
+          <span class="copyline"><button class="btn btn-primary btn-sm" data-copy>${icon('copy', 14)}Copy updated script</button></span></li>
+        <li>Click <b>Deploy</b> → <b>Manage deployments</b> → the pencil (<b>Edit</b>) → under <b>Version</b> pick <b>New version</b> → <b>Deploy</b>. Your web address stays the same.</li>
+        <li>Come back here and click <b>Switch to the new key</b>.</li>
+      </ol>
+      <div class="callout warn">${icon('alert', 16)}<div>Your other devices stop syncing until they get the new key. They keep their changes and show <b>Enter the new key</b>; or send yourself a new device link afterwards.</div></div>
+      <details class="ms-log"><summary>${icon('info', 14)}Need to cut access off right now?</summary>
+        <p class="muted small">In Apps Script choose <b>Deploy → Manage deployments → Archive</b>. Nothing can reach your data until you deploy again. A new deployment gets a new web address, so you’d connect your devices again from Settings.</p></details>
+      <div class="ms-wait" hidden><span class="ms-spinner"></span><div><b>Checking your script…</b><span class="muted">Trying the new key.</span></div></div>`,
+    footer: `<span class="grow"></span><button class="btn btn-ghost" data-close>Not now</button><button class="btn btn-primary" data-act="go">${icon('check', 15)}Switch to the new key</button>`,
+  });
+  m.el.querySelector('[data-copy]').onclick = () => navigator.clipboard?.writeText(script).then(() => toast('Updated script copied (with your new key)', { type: 'success' }));
+  m.el.querySelector('[data-act="go"]').onclick = async () => {
+    const wait = m.el.querySelector('.ms-wait'), go = m.el.querySelector('[data-act="go"]');
+    const parts = [...m.el.querySelectorAll('.modal-body > :not(.ms-wait)')];
+    parts.forEach(x => { x.hidden = true; }); wait.hidden = false; go.disabled = true;
+    try {
+      await updateKey(key);
+      localStorage.removeItem(ROTATE);
+      m.close();
+      toast('Key changed. Old device links no longer work.', { type: 'success', icon: 'check', timeout: 9000, action: { label: 'Copy new device link', fn: () => onCloudClick({ dataset: { cloud: 'copy-link' } }, () => {}) } });
+    } catch (err) {
+      parts.forEach(x => { x.hidden = false; }); wait.hidden = true; go.disabled = false;
+      toast(err.message, { type: 'warn', timeout: 10000 });
+    }
+  };
+}
+
+/** On another device: type in (or paste) the new key. */
+function keyDialog(rerender) {
+  const m = modal({
+    title: 'Enter your new key', className: 'ms-setup',
+    body: `<p class="muted">Your key was changed on another device. On that device, open Settings → Online sync → <b>Copy device link</b> and open the link here. Or paste the key: the other device shows it under “Show the script again”.</p>
+      <div class="ms-form one"><label class="field"><span>New key</span><input name="key" class="input mono" autofocus spellcheck="false" autocomplete="off"></label></div>`,
+    footer: `<span class="grow"></span><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" data-act="go">${icon('check', 15)}Use this key</button>`,
+  });
+  m.el.querySelector('[data-act="go"]').onclick = async () => {
+    const key = m.el.querySelector('[name="key"]').value.trim();
+    if (!key) return;
+    try { await updateKey(key); m.close(); toast('Syncing again with your new key', { type: 'success', icon: 'cloud' }); rerender(); }
+    catch (err) { toast(err.code === 'bad_key' ? 'That key doesn’t match your script. Copy it again from your other device.' : err.message, { type: 'warn', timeout: 9000 }); }
+  };
 }
 
 export async function setupDialog({ again = false } = {}) {
@@ -258,6 +334,10 @@ export async function handleDeviceLink() {
   history.replaceState(null, '', location.pathname + location.search + '#/dashboard');
   if (!url || !key) return false;
   if (cloudConfig()?.url === url && cloudConfig()?.key === key) { toast('This device is already linked', { type: 'success' }); return true; }
+  if (cloudConfig()?.url === url) { // same script, new key (it was changed on another device)
+    try { await updateKey(key); toast('Updated to your new key. Syncing again.', { type: 'success', icon: 'cloud' }); return true; }
+    catch (err) { toast(`Couldn’t use that link: ${err.message}`, { type: 'error', timeout: 10000 }); return false; }
+  }
   const ok = await confirmDialog('Link this device to your Flowdeck online data? Your tasks, events and settings from your other devices will appear here.', { title: 'Link this device?', ok: 'Link device' });
   if (!ok) return false;
   try {
