@@ -70,9 +70,13 @@ Each feature below has a reason behind it. The last column says how to push each
 
 **Not yet verified against the real services.** The first real connection is the real test, and small fixes may follow.
 
+**iPhone (done):** **Add your iPhone** shows a QR code. Safari then guides the Home Screen install and hands over the link by copy and paste, because iPhone Home Screen apps don't share Safari's storage. **Task reminders on your phone** mirror reminders into a "Flowdeck reminders" Google calendar, so the Google Calendar app notifies you even when Flowdeck is closed.
+
 **Next in this area:**
 - **Google Tasks** two-way sync (its API has no repeats, reminders or stars, so those stay Flowdeck-only).
-- **Reminders on iPhone when Flowdeck is closed.** Today, events synced to Google Calendar notify you through the Google Calendar app. Task reminders need web push, which needs a push service.
+- **Flowdeck's own push notifications** on iPhone (web push signed by the script on a timer), if Google Calendar reminders aren't enough.
+- **Phone layout:** a bottom tab bar, a big + button, swipe to complete, pull to sync.
+- **Siri and Shortcuts:** "add to Flowdeck" through an iOS Shortcut that calls the script.
 
 ### Phase 1b: planning and reflection (done)
 
@@ -140,7 +144,7 @@ Only if you want it, using your own Claude API key stored on your computer. Noth
 - **More customisation:** custom fields on tasks, saved filters as smart lists, and dashboard widget sizes.
 
 ### Suggested next sprint (in this order)
-1. **iPhone:** link the phone, then polish the phone layout and home-screen app based on real use.
+1. **iPhone:** link the phone and turn on phone reminders, then polish the phone layout based on real use.
 2. Phase 3 **weekly review**.
 3. **Google Tasks** sync, if you want your tasks in Google's apps too.
 4. Phase 2 **start with Windows and background reminders** (local version).

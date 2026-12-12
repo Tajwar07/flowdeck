@@ -39,6 +39,8 @@ export class FakeGoogle {
   }
   edit(id, patch) { const e = this.events.find(x => x.id === id); Object.assign(e, patch); this._touch(e); return e; }
   remove(id) { this.events = this.events.filter(x => x.id !== id && x.recurringEventId !== id); this.deleted.add(id); }
+  removeCalendar(id) { this.calendars = this.calendars.filter(c => c.id !== id); this.events = this.events.filter(e => e._cal !== id); }
+  eventsIn(calId) { return this.events.filter(e => e._cal === calId).map(e => this._out(e)); }
   _touch(e) { e.etag = `"${++this.v}"`; e.updated = new Date().toISOString(); }
 
   /* ------------------------------------------------------------- REST */
@@ -52,6 +54,12 @@ export class FakeGoogle {
     body = body == null ? null : clone(body);
 
     if (method === 'GET' && path === '/users/me/calendarList') return { status: 200, body: { kind: 'calendar#calendarList', items: clone(this.calendars) } };
+    if (method === 'POST' && path === '/calendars') { // a new secondary calendar
+      if (!body?.summary) return err(400, 'Missing summary.', 'required');
+      const c = { id: `fd${++seq}@group.calendar.google.com`, summary: body.summary, description: body.description || '', timeZone: body.timeZone || 'UTC', backgroundColor: '#ffad46', accessRole: 'owner', defaultReminders: [] };
+      this.calendars.push(c);
+      return { status: 200, body: { kind: 'calendar#calendar', id: c.id, summary: c.summary, timeZone: c.timeZone } };
+    }
     if (seg[0] !== 'calendars' || seg[2] !== 'events') return err(404, 'Not found', 'notFound');
     const cal = this.calendars.find(c => c.id === seg[1]);
     if (!cal) return err(404, 'Calendar not found', 'notFound');
@@ -119,6 +127,7 @@ export class FakeGoogle {
       end: b.end.dateTime ? { dateTime: new Date(b.end.dateTime).toISOString(), timeZone: b.end.timeZone } : { date: b.end.date },
       reminders: b.reminders || { useDefault: true }, organizer: { email: cal.id, self: true }, eventType: 'default', htmlLink: 'https://www.google.com/calendar/event?eid=y',
     };
+    if (b.transparency) e.transparency = b.transparency;
     this._touch(e);
     if (b.recurrence) { e.recurrence = b.recurrence; e._master = true; this.events.push(e); this._expand(e); return { status: 200, body: this._out(e) }; }
     this.events.push(e);

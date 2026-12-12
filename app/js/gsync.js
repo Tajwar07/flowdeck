@@ -358,6 +358,111 @@ export function resolveHeld(allow, opts = {}) {
   return gSyncNow({ manual: true, ...opts });
 }
 
+/* -------------------------------------------------------- task reminders */
+// Tasks with a reminder also become events in a Google calendar of their own,
+// "Flowdeck reminders", each with a pop-up at that moment. The Google Calendar
+// app on a phone then notifies you even when Flowdeck is closed. Flowdeck owns
+// that calendar: it adds, moves and removes the events to match your tasks.
+export const REMINDER_CAL = 'Flowdeck reminders';
+const REM_KEEP = 864e5; // reminders that went off in the last day stay in the calendar
+
+/** The reminders that should be in Google right now: taskId → { at, title }. */
+export function wantedReminders(s = store.state, now = Date.now()) {
+  const out = {};
+  for (const t of s.tasks) {
+    if (t.status === 'done' || !t.reminder) continue;
+    if (t.reminder < now - REM_KEEP || t.reminder > now + WINDOW_FUTURE * 864e5) continue;
+    out[t.id] = { at: minute(t.reminder), title: t.title || 'Task' };
+  }
+  return out;
+}
+
+/** Does Google's reminders calendar differ from the tasks? */
+export function remindersPending(s = store.state) {
+  const r = s.g.rem;
+  if (!r) return false;
+  const map = r.map || {};
+  if (!r.on) return Object.keys(map).length > 0;
+  if (!r.cal) return true;
+  const want = wantedReminders(s);
+  for (const id of new Set([...Object.keys(want), ...Object.keys(map)])) {
+    const w = want[id], m = map[id];
+    if (!w || !m || w.at !== m.at || w.title !== m.title) return true;
+  }
+  return false;
+}
+
+function reminderBody(t, at, tz) {
+  const due = t.due ? `, due ${t.due}${t.dueTime ? ` at ${t.dueTime}` : ''}` : '';
+  return {
+    summary: `⏰ ${t.title || 'Task'}`,
+    description: `A Flowdeck task${due}. Flowdeck keeps this calendar up to date, so change the task in Flowdeck rather than here.`,
+    start: { dateTime: new Date(at).toISOString(), timeZone: tz },
+    end: { dateTime: new Date(at + 15 * 60e3).toISOString(), timeZone: tz },
+    reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 0 }] },
+    transparency: 'transparent', // doesn't make you look busy
+  };
+}
+
+async function syncReminders(ctx, again = true) {
+  const r = store.state.g.rem;
+  if (!r) return;
+  const map = r.map || {};
+  if (!r.on) { // switched off: take ours out of Google
+    const ids = Object.keys(map);
+    if (!ids.length) return;
+    if (r.cal) await ctx.client.batch(ids.map(id => ({ method: 'DELETE', url: `${CAL}/calendars/${enc(r.cal)}/events/${enc(map[id].id)}` })));
+    upd(s => { s.g.rem.map = {}; log(s, 'info', `Took ${ids.length} task reminder${ids.length > 1 ? 's' : ''} out of Google Calendar.`); });
+    return;
+  }
+  let cal = r.cal;
+  const listed = store.state.g.remote?.calendars || [];
+  if (cal && store.state.g.remote?.at && !listed.some(c => c.id === cal)) cal = null; // deleted in Google: make it again
+  if (!cal) {
+    const made = await ctx.client.req('POST', `${CAL}/calendars`, { summary: REMINDER_CAL, description: 'Reminders for your Flowdeck tasks, so your phone notifies you. Flowdeck keeps this calendar up to date.', timeZone: localTz() });
+    cal = made.id;
+    upd(s => {
+      s.g.rem.cal = cal; s.g.rem.map = {};
+      // list it now, so the next round doesn't think it was deleted before the list is read again
+      s.g.remote.calendars = [...(s.g.remote.calendars || []), { id: cal, name: REMINDER_CAL, color: '', primary: false, canEdit: true, defaultReminder: null }];
+      log(s, 'info', `Made the Google calendar “${REMINDER_CAL}” for task reminders.`);
+    });
+  }
+  const want = wantedReminders(store.state), have = store.state.g.rem.map;
+  const tasks = new Map(store.state.tasks.map(t => [t.id, t])), tz = localTz();
+  const ops = [];
+  for (const [tid, m] of Object.entries(have)) if (!want[tid]) ops.push({ tid, kind: 'del', req: { method: 'DELETE', url: `${CAL}/calendars/${enc(cal)}/events/${enc(m.id)}` } });
+  for (const [tid, w] of Object.entries(want)) {
+    const m = have[tid];
+    if (m && m.at === w.at && m.title === w.title) continue;
+    const body = reminderBody(tasks.get(tid), w.at, tz);
+    ops.push(m ? { tid, kind: 'patch', w, req: { method: 'PATCH', url: `${CAL}/calendars/${enc(cal)}/events/${enc(m.id)}`, body } }
+      : { tid, kind: 'add', w, req: { method: 'POST', url: `${CAL}/calendars/${enc(cal)}/events`, body } });
+  }
+  if (!ops.length) return;
+  const res = await ctx.client.batch(ops.map(o => o.req));
+  let calGone = false, redo = false;
+  upd(s => {
+    const rm = s.g.rem.map;
+    ops.forEach((o, i) => {
+      const x = res[i], gone = x.status === 404 || x.status === 410;
+      if (o.kind === 'del') { if (x.status < 300 || gone) delete rm[o.tid]; else ctx.errors.push(`Removing a reminder: ${gErr(x).message}`); return; }
+      if (x.status < 300) { rm[o.tid] = { id: x.body.id, at: o.w.at, title: o.w.title }; ctx.stats.pushed++; return; }
+      if (o.kind === 'add' && gone) { calGone = true; return; } // the whole calendar was deleted
+      if (o.kind === 'patch' && gone) { delete rm[o.tid]; redo = true; return; } // this event was deleted in Google: add it back
+      ctx.errors.push(`Reminder for “${o.w.title}”: ${gErr(x).message}`);
+    });
+    if (calGone) { s.g.rem.cal = null; s.g.rem.map = {}; }
+  });
+  if ((calGone || redo) && again) await syncReminders(ctx, false);
+}
+
+/** Turn phone reminders (through Google Calendar) on or off for all devices. */
+export function setTaskReminders(on) {
+  upd(s => { s.g.rem = { ...s.g.rem, on: !!on }; });
+  return gSyncNow({ manual: true });
+}
+
 /* ------------------------------------------------------------------- run */
 async function step(ctx, label, fn) {
   try { await fn(); } catch (err) {
@@ -401,6 +506,7 @@ export async function runGSync({ client = gcal, pull = true, cloud = !!cloudConf
     await pushAll(ctx);
     for (const o of ctx.orphans) await client.req('DELETE', `${CAL}/calendars/${enc(o.cal)}/events/${enc(o.id)}`).catch(() => {});
     if (ctx.repull) await pullAll(ctx);
+    await step(ctx, 'Task reminders', () => syncReminders(ctx));
   } catch (err) {
     console.error('[gsync]', err);
     ctx.errors.push(err.message);
@@ -440,7 +546,7 @@ export function gSyncNow(opts = {}) {
 
 function hasPendingPush() {
   const s = store.state;
-  if (s.g.ops?.length) return true;
+  if (s.g.ops?.length || remindersPending(s)) return true;
   const cals = new Map(gCals(s).map(c => [c.id, c]));
   const live = new Set();
   for (const e of s.events) {

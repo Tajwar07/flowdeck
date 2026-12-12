@@ -37,6 +37,8 @@ A local productivity dashboard. See README.md for features and ROADMAP.md for th
   - `taskeditor.js`: the New task window. `diaryeditor.js`: diary entries and their past-looking parser.
   - `urgency.js`: pure urgency maths with **no imports**; the wallpaper inlines it, along with `util.js` and `ics.js`. Keep those three free of DOM work at load time. `urgencyeditor.js` is the graph.
   - `wallpaper.js` + `wallpaper-template.js` + `zip.js`: the Wallpaper Engine export. Functions in the template are inlined with `toString()`, so they can't use module scope.
+  - `phonelink.js` + `qr.js`: adding an iPhone. iPhone Home Screen apps don't share Safari's storage, so Safari copies the device link and the Home Screen app pastes it. `qr.js` is a from-scratch encoder; its tests check the standard's reference values and read codes back.
+  - Phone reminders: `gsync.js` mirrors task reminders into its own "Flowdeck reminders" Google calendar (`s.g.rem`), inside the normal leased sync round. Never sync that calendar back in as events.
 - Head tasks: `t.parentId`. Use `M.children/descendants/ancestors/canParent`; never create cycles. Diary: `state.diary`, with `M.saveDiary/diaryOn/diarySpan`.
 - Sync:
   - `cloud.js` + `merge.js`: online sync through the user's Apps Script (`app/backend/Code.gs`, deployed as a web app; text/plain POST with a key). Each device keeps a base copy and merges three-way.

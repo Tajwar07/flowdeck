@@ -9,6 +9,7 @@ import { stripDemo } from '../seed.js';
 import { cloud, cloudConfig, connectCloud, disconnectCloud, cloudSync, deviceLink, newKey, updateKey, SCRIPT_URL_RE } from '../cloud.js';
 import * as G from '../gsync.js';
 import { ago } from './mssettings.js';
+import { addPhoneDialog, installGuide, isIOS, isStandalone, parseDeviceLink } from '../phonelink.js';
 
 const PENDING = 'flowdeck:pendingkey';
 const ROTATE = 'flowdeck:rotatekey'; // a new key made by "Change my key", until this device switches to it
@@ -63,22 +64,23 @@ export function cloudCardHTML(i) {
         : `${g.held ? `<div class="callout danger ms-held">${icon('trash', 16)}<div><b>Delete ${g.held.count} events in Google Calendar too?</b> They were removed in Flowdeck${g.held.titles?.length ? ` (for example ${g.held.titles.slice(0, 3).map(t => `“${esc(t)}”`).join(', ')})` : ''}.
             <div class="btn-row"><button class="btn btn-danger btn-sm" data-cloud="held-yes">Delete them in Google</button><button class="btn btn-ghost btn-sm" data-cloud="held-no">Keep them (bring them back)</button></div></div></div>` : ''}
           ${g.error ? `<div class="callout warn">${icon('alert', 16)}<div>${esc(g.error)}</div></div>` : ''}
-          ${(g.remote.calendars || []).length ? g.remote.calendars.map(rc => {
+          ${(g.remote.calendars || []).length ? g.remote.calendars.filter(rc => rc.id !== g.rem?.cal).map(rc => {
             const on = linked(rc.id);
             return `<label class="ms-row ${on ? 'on' : ''}" style="--c:${esc(on?.color || rc.color || '#2ed3a0')}">
               <i class="dot"></i><span class="ms-name">${esc(rc.name)}</span>
               ${rc.primary ? '<span class="badge soft">Main</span>' : ''}${rc.canEdit ? '' : '<span class="badge">Read-only</span>'}
               <input type="checkbox" class="switch" data-gcal="${esc(rc.id)}" ${on ? 'checked' : ''}></label>`;
           }).join('') : '<p class="muted small">Loading your calendars…</p>'}
-          <div class="ms-default"><span>New events go to</span><select name="defaultCalendar">${M.localCalendars().map(c => `<option value="${esc(c.id)}" ${M.defaultCalendarId() === c.id ? 'selected' : ''}>${esc(c.name)}${M.syncedLabel(c) ? ` (${M.syncedLabel(c)})` : ''}</option>`).join('')}</select></div>`}
+          <div class="ms-default"><span>New events go to</span><select name="defaultCalendar">${M.localCalendars().map(c => `<option value="${esc(c.id)}" ${M.defaultCalendarId() === c.id ? 'selected' : ''}>${esc(c.name)}${M.syncedLabel(c) ? ` (${M.syncedLabel(c)})` : ''}</option>`).join('')}</select></div>
+          <label class="ms-row rem-row ${g.rem?.on ? 'on' : ''}" style="--c:#ffb547"><i class="dot"></i><span class="ms-name">Task reminders on your phone</span><input type="checkbox" class="switch" data-grem ${g.rem?.on ? 'checked' : ''}></label>
+          <p class="muted small">Tasks with a reminder also go to a Google calendar called “${G.REMINDER_CAL}”, so the <b>Google Calendar app</b> on your iPhone notifies you, even when Flowdeck is closed.${g.rem?.on ? ` ${Object.keys(g.rem.map || {}).length} scheduled.` : ''}</p>`}
       </div>
       <div class="ms-col">
         <h4>${icon('layers', 15)}Your other devices</h4>
-        <p class="muted small">Open this device link on your iPhone (or another computer) and it joins automatically. It contains your private key, so only send it to yourself.</p>
+        <p class="muted small">${isIOS() ? 'Open this device link on another device and it joins automatically.' : '<b>iPhone:</b> tap <b>Add your iPhone</b> and scan the code with the iPhone’s Camera. Other computers: open the device link.'} It contains your private key, so only send it to yourself.</p>
         ${isLocalHost() ? `<label class="field"><span>Your Flowdeck web address</span><input class="input" name="publicUrl" placeholder="https://yourname.github.io/flowdeck/" value="${esc(store.state.settings.publicUrl || '')}"></label>` : ''}
-        <div class="btn-row"><button class="btn btn-ghost btn-sm" data-cloud="copy-link">${icon('copy', 14)}Copy device link</button><button class="btn btn-ghost btn-sm" data-cloud="rotate">${icon('refresh', 14)}Change my key</button></div>
+        <div class="btn-row">${isIOS() ? '' : `<button class="btn btn-primary btn-sm" data-cloud="add-phone">${icon('qr-code', 14)}Add your iPhone</button>`}<button class="btn btn-ghost btn-sm" data-cloud="copy-link">${icon('copy', 14)}Copy device link</button><button class="btn btn-ghost btn-sm" data-cloud="rotate">${icon('refresh', 14)}Change my key</button></div>
         <p class="muted small">Sent a link to the wrong place? <b>Change my key</b> makes every old link stop working.</p>
-        <p class="muted small">On iPhone: open the link in Safari, then Share → <b>Add to Home Screen</b>.</p>
       </div>
     </div>
     <details class="ms-log" ${logOpen ? 'open' : ''}><summary>${icon('list', 14)}Sync activity <span class="muted small">${g.log.length ? `· last: ${esc(g.log[0].msg).slice(0, 70)}` : ''}</span></summary>
@@ -94,6 +96,14 @@ export function bindCloudCard(root, rerender) {
   root.addEventListener('change', async e => {
     const el = e.target;
     if (el.name === 'publicUrl') { store.update(s => { s.settings.publicUrl = el.value.trim(); }); return; }
+    if (el.dataset.grem != null) {
+      G.setTaskReminders(el.checked).then(() => {
+        const g = store.state.g;
+        if (el.checked && g.rem.cal && !g.error) toast(`Task reminders are on. ${Object.keys(g.rem.map).length} scheduled in “${G.REMINDER_CAL}”.`, { type: 'success', icon: 'bell', timeout: 7000 });
+        else if (g.error) toast(g.error, { type: 'warn', timeout: 8000 });
+      });
+      return;
+    }
     if (!el.dataset.gcal) return;
     const id = el.dataset.gcal;
     if (el.checked) { G.enableCalendar(id); G.gSyncNow({ manual: true }); return; }
@@ -145,6 +155,11 @@ export async function onCloudClick(b, rerender) {
       }
       return keyDialog(rerender);
     }
+    case 'add-phone': return addPhoneDialog({
+      getLink: linkFor,
+      needsAddress: isLocalHost(),
+      onAddress: v => store.update(s => { s.settings.publicUrl = v; }, { source: 'settings-text' }),
+    });
     case 'copy-link': {
       const link = linkFor();
       if (!link) { toast('Enter your Flowdeck web address first (the GitHub Pages link).', { type: 'warn' }); return; }
@@ -298,15 +313,18 @@ export async function setupDialog({ again = false } = {}) {
 function linkDialog() {
   const m = modal({
     title: 'Join from another device', className: 'ms-setup',
-    body: `<p class="muted">The easiest way is the <b>device link</b>: on the device that’s already set up, open Settings → Online sync → <b>Copy device link</b>, send it to yourself and open it here. Or paste the address and key:</p>
+    body: `<p class="muted">The easiest way is the <b>device link</b>: on the device that’s already set up, open Settings → Online sync → <b>Copy device link</b> (or <b>Add your iPhone</b> for a QR code). Paste the whole link below, or the address and key:</p>
       <div class="ms-form one">
-        <label class="field"><span>Web app address</span><input name="url" class="input mono" autofocus spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec"></label>
+        <label class="field"><span>Device link, or Web app address</span><input name="url" class="input mono" autofocus spellcheck="false" placeholder="https://…#/link?u=… or https://script.google.com/macros/s/…/exec"></label>
         <label class="field"><span>Private key</span><input name="key" class="input mono" spellcheck="false"></label>
       </div>
       <div class="ms-wait" hidden><span class="ms-spinner"></span><div><b>Connecting…</b><span class="muted">Bringing in your data.</span></div></div>`,
     footer: `<span class="grow"></span><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" data-act="go">${icon('cloud', 15)}Connect</button>`,
   });
-  m.el.querySelector('[data-act="go"]').onclick = () => connect(m, m.el.querySelector('[name="url"]').value, m.el.querySelector('[name="key"]').value);
+  m.el.querySelector('[data-act="go"]').onclick = () => {
+    const u = m.el.querySelector('[name="url"]').value, p = parseDeviceLink(u); // a whole device link works too
+    connect(m, p ? p.url : u, p ? p.key : m.el.querySelector('[name="key"]').value);
+  };
 }
 
 async function connect(m, url, key) {
@@ -338,6 +356,8 @@ export async function handleDeviceLink() {
     try { await updateKey(key); toast('Updated to your new key. Syncing again.', { type: 'success', icon: 'cloud' }); return true; }
     catch (err) { toast(`Couldn’t use that link: ${err.message}`, { type: 'error', timeout: 10000 }); return false; }
   }
+  // iPhone Safari: the Home Screen app won't see Safari's storage, so guide the install instead
+  if (isIOS() && !isStandalone()) { installGuide({ url, key }); return true; }
   const ok = await confirmDialog('Link this device to your Flowdeck online data? Your tasks, events and settings from your other devices will appear here.', { title: 'Link this device?', ok: 'Link device' });
   if (!ok) return false;
   try {

@@ -19,6 +19,7 @@ import { resumeConnect, ago } from './views/mssettings.js';
 import { startCloud, cloud, cloudConfig, cloudSync, onCloud } from './cloud.js';
 import { startGSync, gSyncNow, onGSyncState, isGSyncing } from './gsync.js';
 import { handleDeviceLink } from './views/cloudsettings.js';
+import { needsPhoneLink, pasteLinkDialog } from './phonelink.js';
 import * as F from './focus-engine.js';
 import dashboard from './views/dashboard.js';
 import tasks, { iconPicker } from './views/tasks.js';
@@ -448,8 +449,10 @@ async function boot() {
   boot.classList.add('done');
   setTimeout(() => boot.remove(), 700);
   const linked = location.hash.startsWith('#/link?') ? await handleDeviceLink() : false;
-  if (!linked && !store.state.meta.onboarded) setTimeout(welcome, 450);
-  if (!store.serverOk && !cloudConfig() && !linked) {
+  const phone = !linked && needsPhoneLink(); // a new iPhone Home Screen app: ask for the link first
+  if (phone) setTimeout(() => pasteLinkDialog({ onSkip: () => { if (!store.state.meta.onboarded) welcome(); } }), 450);
+  else if (!linked && !store.state.meta.onboarded) setTimeout(welcome, 450);
+  if (!store.serverOk && !cloudConfig() && !linked && !phone) {
     const msg = store.noServer
       ? 'Your data is saved in this browser. Set up Online sync in Settings to keep it safe and use Flowdeck on your phone too.'
       : 'Running without the local server: data is saved in this browser only. Start the app with “Start Flowdeck.bat” for disk saving and calendar sync.';

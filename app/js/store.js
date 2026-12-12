@@ -39,6 +39,7 @@ export function blankG() {
     ops: [],            // queued series deletions
     held: null, allowDeletes: false,
     lastSync: null, lastPull: null, error: null, log: [],
+    rem: { on: false, cal: null, map: {} }, // task reminders mirrored to a Google calendar (taskId → { id, at, title })
   };
 }
 
@@ -99,6 +100,8 @@ export function migrate(d) {
   s.g = { ...bg, ...(d.g || {}) };
   s.g.remote = { ...bg.remote, ...(s.g.remote || {}) };
   s.g.index ||= {}; s.g.ops ||= []; s.g.log ||= [];
+  s.g.rem = { ...bg.rem, ...(s.g.rem || {}) };
+  s.g.rem.map ||= {};
   return s;
 }
 

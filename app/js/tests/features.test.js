@@ -11,6 +11,7 @@ import { urgencyAttrs } from '../taskrow.js';
 import { crc32, zipBytes } from '../zip.js';
 import { bundleLibs } from '../wallpaper.js';
 import { trimState, wallpaperHTML, projectJSON } from '../wallpaper-template.js';
+import { qrMatrix, qrSVG, rsDivisor, rsRemainder, formatBits, versionBits } from '../qr.js';
 
 export const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
@@ -198,6 +199,104 @@ test('merge: diary entries added on two devices both survive', () => {
   const m = merge3way(base, local, remote);
   eq(m.diary.map(e => e.id).sort(), ['d1', 'd2', 'd3']);
   eq(m.diary.find(e => e.id === 'd1').title, 'A (edited on phone)');
+});
+
+/* =================================================================== QR */
+test('QR: matches the standard’s published reference values', () => {
+  // "HELLO WORLD" at 1-M: data codewords and their error-correction codewords (from the standard's worked example)
+  const data = [32, 91, 11, 120, 209, 114, 220, 77, 67, 64, 236, 17, 236, 17, 236, 17];
+  eq(rsRemainder(data, rsDivisor(10)), [196, 35, 39, 119, 235, 215, 231, 226, 93, 23]);
+  const b = (n, len) => n.toString(2).padStart(len, '0');
+  eq(b(formatBits('L', 0), 15), '111011111000100');
+  eq(b(formatBits('M', 0), 15), '101010000010010');
+  eq(b(formatBits('M', 5), 15), '100000011001110');
+  eq(b(formatBits('H', 0), 15), '001011010001001');
+  eq(b(versionBits(7), 18), '000111110010010100');
+  eq(b(versionBits(40), 18), '101000110001101001');
+});
+
+const MASK_FNS = [(x, y) => (x + y) % 2 === 0, (x, y) => y % 2 === 0, x => x % 3 === 0, (x, y) => (x + y) % 3 === 0, (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0, (x, y) => ((x * y) % 2) + ((x * y) % 3) === 0, (x, y) => (((x * y) % 2) + ((x * y) % 3)) % 2 === 0, (x, y) => (((x + y) % 2) + ((x * y) % 3)) % 2 === 0];
+// Block tables from the standard (versions 1–20), written out separately from qr.js on purpose.
+const T_EPB = [[-1, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28], [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26], [-1, 13, 22, 18, 26, 18, 24, 18, 22, 20, 24, 28, 26, 24, 20, 30, 24, 28, 28, 26, 30], [-1, 17, 28, 22, 16, 22, 28, 26, 26, 24, 28, 24, 28, 22, 24, 24, 30, 28, 28, 26, 28]];
+const T_NB = [[-1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8], [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16], [-1, 1, 1, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10, 12, 16, 12, 17, 16, 18, 21, 20], [-1, 1, 1, 2, 4, 4, 4, 5, 6, 8, 8, 11, 11, 16, 16, 18, 16, 19, 21, 25, 25]];
+
+/**
+ * A small independent reader for our own codes, as a scanner would read them:
+ * format bits → level and mask; unmask; zig-zag; de-interleave; check the
+ * error correction; decode byte mode. Returns { ecl, mask, text }.
+ */
+function readQR(q) {
+  const { size, modules: m } = q, ver = (size - 17) / 4;
+  const toInt = bits => bits.reduce((a, bit, i) => a | ((bit ? 1 : 0) << i), 0);
+  const fmt = toInt([0, 1, 2, 3, 4, 5, 7, 8].map(y => m[y][8]).concat([7, 5, 4, 3, 2, 1, 0].map(x => m[8][x])));
+  const fmt2 = toInt(Array.from({ length: 15 }, (_, i) => (i < 8 ? m[8][size - 1 - i] : m[size - 15 + i][8])));
+  if (fmt !== fmt2) throw new Error('the two copies of the format bits differ');
+  const info = (fmt ^ 0x5412) >>> 10, ecl = { 1: 'L', 0: 'M', 3: 'Q', 2: 'H' }[info >>> 3], mask = info & 7;
+  if (formatBits(ecl, mask) !== fmt) throw new Error('format bits fail their check');
+  const isFunction = (x, y) => {
+    if ((x < 9 && y < 9) || (x >= size - 8 && y < 9) || (x < 9 && y >= size - 8)) return true; // finders, separators, format
+    if (x === 6 || y === 6) return true; // timing
+    if (ver >= 7 && ((x >= size - 11 && x < size - 8 && y < 6) || (y >= size - 11 && y < size - 8 && x < 6))) return true; // version
+    const n = Math.floor(ver / 7) + 2, al = [6];
+    if (ver === 1) al.length = 0;
+    else for (let p = size - 7, st = Math.floor((ver * 8 + n * 3 + 5) / (n * 4 - 4)) * 2; al.length < n; p -= st) al.splice(1, 0, p);
+    for (let i = 0; i < al.length; i++) for (let j = 0; j < al.length; j++) {
+      if ((i === 0 && j === 0) || (i === 0 && j === al.length - 1) || (i === al.length - 1 && j === 0)) continue;
+      if (Math.abs(x - al[i]) <= 2 && Math.abs(y - al[j]) <= 2) return true;
+    }
+    return false;
+  };
+  const bits = [];
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let vert = 0; vert < size; vert++) for (let j = 0; j < 2; j++) {
+      const x = right - j, y = ((right + 1) & 2) === 0 ? size - 1 - vert : vert;
+      if (!isFunction(x, y)) bits.push(m[y][x] !== MASK_FNS[mask](x, y));
+    }
+  }
+  const ord = { L: 0, M: 1, Q: 2, H: 3 }[ecl], EPB = T_EPB[ord][ver], NB = T_NB[ord][ver];
+  const raw = Math.floor(bits.length / 8);
+  const cw = Array.from({ length: raw }, (_, i) => bits.slice(i * 8, i * 8 + 8).reduce((a, bit) => (a << 1) | (bit ? 1 : 0), 0));
+  const nShort = NB - (raw % NB), shortLen = Math.floor(raw / NB);
+  // every block padded to the long length; short blocks have a gap at shortLen - EPB
+  const padded = Array.from({ length: NB }, () => new Array(shortLen + 1).fill(null));
+  let k = 0;
+  for (let i = 0; i <= shortLen; i++) for (let j = 0; j < NB; j++) if (!(i === shortLen - EPB && j < nShort)) padded[j][i] = cw[k++];
+  const data = [], div = rsDivisor(EPB);
+  padded.forEach((b, j) => {
+    const blk = j < nShort ? b.filter((_, i) => i !== shortLen - EPB) : b;
+    const d = blk.slice(0, blk.length - EPB), e = blk.slice(blk.length - EPB);
+    eq(rsRemainder(d, div), e, `block ${j} error correction`);
+    data.push(...d);
+  });
+  const dbits = data.flatMap(byte => Array.from({ length: 8 }, (_, i) => (byte >>> (7 - i)) & 1));
+  const take = n => { let v = 0; for (let i = 0; i < n; i++) v = (v << 1) | dbits.shift(); return v; };
+  if (take(4) !== 0b0100) throw new Error('not byte mode');
+  const len = take(ver <= 9 ? 8 : 16), out = new Uint8Array(len);
+  for (let i = 0; i < len; i++) out[i] = take(8);
+  return { ecl, mask, text: new TextDecoder().decode(out) };
+}
+
+test('QR: a device link makes a valid, readable, sensibly small code', () => {
+  const link = 'https://tajwar07.github.io/flowdeck/#/link?u=' + encodeURIComponent('https://script.google.com/macros/s/AKfycbTESTtestTESTtestTESTtestTESTtestTESTtestTESTtest12345678/exec') + '&k=' + 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4';
+  const q = qrMatrix(link, { ecl: 'M' });
+  assert(q.version >= 10 && q.version <= 14, `version ${q.version} for ${link.length} characters`);
+  eq(q.size, q.version * 4 + 17);
+  eq(readQR(q), { ecl: 'M', mask: q.mask, text: link }, 'reads back');
+  for (const [cx, cy] of [[3, 3], [q.size - 4, 3], [3, q.size - 4]]) assert(q.modules[cy][cx] && !q.modules[cy - 2][cx] && q.modules[cy - 3][cx], 'finder pattern');
+  for (let i = 8; i < q.size - 8; i++) eq(q.modules[6][i], i % 2 === 0, 'timing pattern');
+  assert(q.modules[q.size - 8][8], 'the always-dark module');
+  const v = versionBits(q.version);
+  for (let i = 0; i < 18; i++) { const bit = ((v >>> i) & 1) === 1, a = q.size - 11 + (i % 3), b = Math.floor(i / 3); eq([q.modules[b][a], q.modules[a][b]], [bit, bit], 'version bits'); }
+  assert(qrSVG(link).includes(`viewBox="0 0 ${q.size + 8} ${q.size + 8}"`), 'SVG has a quiet zone');
+});
+
+test('QR: every level, size and mask reads back exactly', () => {
+  for (const [text, ecl] of [['HELLO WORLD', 'M'], ['https://example.com/', 'L'], ['Ünïcödé ✓ 485 Visa', 'Q'], ['x'.repeat(300), 'M'], ['y'.repeat(60), 'H'], ['z'.repeat(150), 'L']]) {
+    const auto = qrMatrix(text, { ecl });
+    eq(readQR(auto).text, text, `${ecl} v${auto.version}`);
+    for (let mask = 0; mask < 8; mask++) eq(readQR(qrMatrix(text, { ecl, mask })), { ecl, mask, text }, `${ecl} v${auto.version} mask ${mask}`);
+  }
 });
 
 /* ============================================================ wallpaper */

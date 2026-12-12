@@ -73,7 +73,17 @@ Follow the 8 steps in the setup window. In short:
 Then turn on **Google Calendar sync** in the same card and pick your calendars.
 
 ### 3. Add your iPhone
-On your laptop: Settings → Online sync → **Copy device link**, then send it to yourself (email, Notes…). On the iPhone, open the link in **Safari**, tap **Link device**, then **Share → Add to Home Screen**. Flowdeck now opens like an app, full screen, and works offline.
+1. On your PC: Settings → Online sync → **Add your iPhone**. A QR code appears. (On the local version, fill in your GitHub web address first.)
+2. On the iPhone, open the **Camera**, point it at the code and tap the Flowdeck link. Safari opens Flowdeck and shows three steps:
+   - **Copy my link.**
+   - **Share → Add to Home Screen → Add.**
+   - Open Flowdeck from the Home Screen and tap **Paste my link** (allow the paste when iOS asks).
+
+Your tasks, calendar and diary appear, and Flowdeck opens like an app: full screen, and it works offline.
+
+Why the copy-and-paste step: an iPhone keeps a Home Screen app's storage separate from Safari's, so the app needs the link itself. If you'd rather use Flowdeck in Safari, tap **Use it in Safari instead**. No camera handy? Use **Copy device link**, send it to yourself, and paste it into the app's **Link this iPhone** screen.
+
+**Reminders on the iPhone.** In Settings → Online sync, turn on **Task reminders on your phone** (needs Google Calendar sync). Tasks with a reminder then also go to a Google calendar called "Flowdeck reminders", so the **Google Calendar app** notifies you even when Flowdeck is closed. Install the Google Calendar app, sign in, and allow its notifications. Flowdeck keeps that calendar up to date, so change reminders in Flowdeck rather than there.
 
 **How sync behaves**
 - Every device keeps a full copy, so the app is instant and works offline. Changes sync about 2 seconds after you make them, when you return to the app, and every 45 seconds while it's open.
@@ -239,6 +249,7 @@ In Flowdeck, go to Settings → Calendars & sync → **Subscribe to Outlook / Go
 | `app/js/urgency.js`, `urgencyeditor.js` | Urgency curves (pure maths, also built into the wallpaper) and the draggable urgency graph |
 | `app/js/taskeditor.js`, `diaryeditor.js` | The New task window, and diary entries with their own past-looking date parser |
 | `app/js/wallpaper.js`, `wallpaper-template.js`, `zip.js` | Builds the Wallpaper Engine wallpaper: one self-contained page plus `project.json`, zipped |
+| `app/js/phonelink.js`, `qr.js` | Adding an iPhone: the QR code (a small encoder written from the QR standard), Safari's install guide, and the Home Screen app's "Paste my link" screen |
 | `app/js/ics.js` | iCalendar parser and exporter (with recurring events and time zones) |
 | `app/js/gantt.js` | The timeline engine, used by the Timeline page and the dashboard |
 

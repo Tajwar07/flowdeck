@@ -238,6 +238,53 @@ async function gsetup(opts) {
 const gsync = (client, o = {}) => G.runGSync({ client, cloud: false, ...o });
 const evs = calId => store.state.events.filter(e => e.calendarId === calId);
 
+test('google: task reminders go to their own calendar, follow the tasks, and leave when turned off', async () => {
+  const { google, client } = await gsetup();
+  const soon = Date.now() + 2 * 36e5, min = ms => Math.round(ms / 6e4) * 6e4;
+  const a = M.newTask({ title: 'Book Bupa appointment', reminder: soon });
+  const b = M.newTask({ title: 'Lodge visa', reminder: soon + 864e5, due: addDaysStr(today(), 2), dueTime: '15:00' });
+  M.newTask({ title: 'No reminder' });
+  M.newTask({ title: 'Long gone', reminder: Date.now() - 3 * 864e5 });
+  assert(!G.remindersPending(), 'off: nothing to send');
+  store.update(s => { s.g.rem.on = true; });
+  assert(G.remindersPending(), 'on: waiting to be sent');
+  await gsync(client);
+  const cal = store.state.g.rem.cal;
+  assert(cal && google.calendars.some(c => c.id === cal && c.summary === G.REMINDER_CAL), 'its own calendar was made');
+  let list = google.eventsIn(cal);
+  eq(list.map(e => e.summary).sort(), ['⏰ Book Bupa appointment', '⏰ Lodge visa'], 'only upcoming reminders');
+  const ev = list.find(e => e.summary.includes('Bupa'));
+  eq([Date.parse(ev.start.dateTime), ev.reminders, ev.transparency], [min(soon), { useDefault: false, overrides: [{ method: 'popup', minutes: 0 }] }, 'transparent']);
+  assert(list.find(e => e.summary.includes('Lodge')).description.includes(`due ${addDaysStr(today(), 2)} at 15:00`), 'mentions the due date');
+  assert(!G.remindersPending(), 'in step after the round');
+  assert(!store.state.events.some(e => e.title.startsWith('⏰')), 'reminders are not pulled back in as events');
+  assert(!store.state.calendars.some(c => c.gId === cal), 'the reminders calendar is not synced as a calendar');
+  const w = writes(google).length;
+  await gsync(client);
+  eq(writes(google).length, w, 'nothing sent when nothing changed');
+
+  M.updateTask(a, { reminder: soon + 36e5, title: 'Book Bupa (urgent)' });
+  M.toggleDone(b);
+  await gsync(client);
+  list = google.eventsIn(cal);
+  eq(list.map(e => [e.summary, Date.parse(e.start.dateTime)]), [['⏰ Book Bupa (urgent)', min(soon + 36e5)]], 'moved, renamed, and the done task’s reminder removed');
+
+  google.remove(list[0].id); // deleted by hand in Google
+  M.updateTask(a, { reminder: soon + 2 * 36e5 });
+  await gsync(client);
+  eq(google.eventsIn(cal).length, 1, 'put back');
+
+  google.removeCalendar(cal); // the whole calendar deleted in Google
+  await gsync(client);
+  const cal2 = store.state.g.rem.cal;
+  assert(cal2 && cal2 !== cal && google.eventsIn(cal2).length === 1, 'calendar made again, with the reminder');
+  eq(google.calendars.filter(c => c.summary === G.REMINDER_CAL).length, 1, 'never two reminders calendars');
+
+  store.update(s => { s.g.rem.on = false; });
+  await gsync(client);
+  eq([google.eventsIn(cal2).length, store.state.g.rem.map], [0, {}], 'turned off: reminders removed from Google');
+});
+
 test('google mapping: timed, all-day (exclusive end), default reminder, html notes', () => {
   const t = G.fromGoogleEvent({ summary: 'Lecture', start: { dateTime: '2026-12-15T10:00:00+11:00' }, end: { dateTime: '2026-12-15T12:00:00+11:00' }, reminders: { useDefault: true }, description: 'Room <b>157</b><br>Bring laptop' }, 10);
   eq([t.start, t.end, t.reminder], ['2026-12-14T23:00:00.000Z', '2026-12-15T01:00:00.000Z', 10]);
