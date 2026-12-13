@@ -140,6 +140,13 @@ async function refreshRemote(ctx) {
     canEdit: c.accessRole === 'owner' || c.accessRole === 'writer',
     defaultReminder: (c.defaultReminders || []).filter(x => x.method === 'popup').map(x => x.minutes).sort((a, b) => a - b)[0] ?? null,
   }));
+  // Nothing changed? Then leave the data alone, so other devices don't refresh for nothing.
+  const cur = store.state;
+  const flagsChanged = cur.calendars.filter(x => x.type === 'google').some(c => {
+    const rc = cals.find(x => x.id === c.gId);
+    return !rc ? !c.gGone : (!!c.gGone || c.canEdit !== rc.canEdit || (c.defaultReminder ?? null) !== rc.defaultReminder);
+  });
+  if (cur.g.remote?.at && eq(cur.g.remote.calendars, cals) && !flagsChanged) return;
   upd(s => {
     s.g.remote = { calendars: cals, at: Date.now() };
     for (const c of s.calendars.filter(x => x.type === 'google')) {
@@ -516,18 +523,27 @@ export async function runGSync({ client = gcal, pull = true, cloud = !!cloudConf
       if (leased) await client.release();
     }
   }
-  upd(s => {
-    s.g.lastSync = Date.now();
-    if (pull) s.g.lastPull = Date.now();
-    s.g.error = ctx.errors.length ? (ctx.errors.length > 1 ? `${ctx.errors[0]} (+${ctx.errors.length - 1} more)` : ctx.errors[0]) : null;
-    const sum = summary(ctx.stats);
-    if (sum) log(s, ctx.stats.conflicts ? 'conflict' : 'info', sum);
-  });
-  ctx.summary = summary(ctx.stats);
+  setLast({ sync: Date.now(), ...(pull ? { pull: Date.now() } : {}) });
+  const error = ctx.errors.length ? (ctx.errors.length > 1 ? `${ctx.errors[0]} (+${ctx.errors.length - 1} more)` : ctx.errors[0]) : null;
+  const sum = summary(ctx.stats);
+  if (error !== store.state.g.error || sum) { // otherwise a quiet round leaves the data untouched
+    upd(s => {
+      s.g.error = error;
+      if (sum) log(s, ctx.stats.conflicts ? 'conflict' : 'info', sum);
+    });
+  }
+  ctx.summary = sum;
   return ctx;
 }
 
 /* ------------------------------------------------------- scheduling & UI */
+// When this device last synced / read Google. Kept on the device: stamping the
+// synced data every round would make every other device refresh for nothing.
+const LAST = 'flowdeck:gsync-last';
+let last = (() => { try { return JSON.parse(localStorage.getItem(LAST) || '{}'); } catch { return {}; } })();
+function setLast(p) { last = { ...last, ...p }; try { localStorage.setItem(LAST, JSON.stringify(last)); } catch { /* full */ } }
+export const gLastSync = () => last.sync || null;
+
 let running = null, again = null, timer = null, pushTimer = null, booted = false, backoffUntil = 0;
 const stateListeners = new Set();
 export const isGSyncing = () => !!running;
@@ -567,9 +583,9 @@ export function startGSync() {
     const g = store.state.g;
     if (m.source === 'gsync' || m.source === 'cloud' || !g.enabled || g.held || pushTimer || Date.now() < backoffUntil) return;
     if (!hasPendingPush()) return;
-    pushTimer = setTimeout(() => { pushTimer = null; gSyncNow({ pull: Date.now() - (store.state.g.lastPull || 0) > 120e3 }); }, 4000);
+    pushTimer = setTimeout(() => { pushTimer = null; gSyncNow({ pull: Date.now() - (last.pull || 0) > 120e3 }); }, 4000);
   });
-  window.addEventListener('focus', () => { const g = store.state.g; if (g.enabled && Date.now() - (g.lastPull || 0) > 90e3) gSyncNow(); });
+  window.addEventListener('focus', () => { if (store.state.g.enabled && Date.now() - (last.pull || 0) > 90e3) gSyncNow(); });
 }
 export function stopGSync() { clearInterval(timer); timer = null; }
 

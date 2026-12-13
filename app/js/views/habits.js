@@ -1,7 +1,7 @@
 // Habits page: weekly check-ins, streaks and a 15-week heatmap per habit.
 import { store } from '../store.js';
 import * as M from '../model.js';
-import { $, esc, today, dstr, addDays, fmt, patchList, pop, startOfWeek } from '../util.js';
+import { $, esc, today, dstr, addDays, fmt, patchList, pop, startOfWeek, paint } from '../util.js';
 import { icon } from '../icons.js';
 import { modal, menu, confirmDialog, toast, confetti, swatchesHTML, bindSwatches } from '../ui.js';
 
@@ -28,9 +28,9 @@ export default {
     const done = hs.filter(M.habitDoneToday).length;
     $('.hb-sum', root).textContent = hs.length ? `${done} of ${hs.length} done today` : 'Small actions, repeated. Start with one.';
     const pct = hs.length ? Math.round((done / hs.length) * 100) : 0;
-    $('.hb-today', root).innerHTML = hs.length ? `
+    paint($('.hb-today', root), hs.length ? `
       <div class="hbt-ring" style="--p:${pct}"><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="19"/><circle class="fg" cx="22" cy="22" r="19" pathLength="100" style="stroke-dasharray:${pct} 100"/></svg><b>${pct}%</b></div>
-      <div class="hbt-chips">${hs.map(hb => `<button class="hchip ${hb.log[td] ? 'on' : ''}" data-act="toggle" data-id="${hb.id}" data-d="${td}" style="--c:${hb.color}"><span>${hb.icon}</span>${esc(hb.name)}${hb.log[td] ? icon('check', 14) : ''}</button>`).join('')}</div>` : `<div class="empty-inline">${icon('sparkles', 18)} Habits you add appear here as one-tap check-ins for today.</div>`;
+      <div class="hbt-chips">${hs.map(hb => `<button class="hchip ${hb.log[td] ? 'on' : ''}" data-act="toggle" data-id="${hb.id}" data-d="${td}" style="--c:${hb.color}"><span>${hb.icon}</span>${esc(hb.name)}${hb.log[td] ? icon('check', 14) : ''}</button>`).join('')}</div>` : `<div class="empty-inline">${icon('sparkles', 18)} Habits you add appear here as one-tap check-ins for today.</div>`, { animate: !$('.hb-today', root)._html });
 
     const days = Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(new Date(), store.state.settings.weekStart), i));
     patchList($('.hb-grid', root), hs, {

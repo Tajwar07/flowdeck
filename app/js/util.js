@@ -123,6 +123,33 @@ export function shake(el) {
 }
 
 /**
+ * Replace an element's HTML only if it changed. Repaints (animate: false) don't
+ * replay entrance animations: the `no-enter` class fast-forwards them, so
+ * background syncs and small edits don't make the page flicker.
+ * Returns true if it repainted.
+ */
+export function paint(el, html, { animate = false } = {}) {
+  if (!el) return false;
+  if (el._html === html && el.childNodes.length) return false;
+  el.classList.toggle('no-enter', !animate);
+  el.innerHTML = html;
+  el._html = html;
+  return true;
+}
+
+/** Like paint(), for a function that renders into an element: compares the result first. */
+export function paintWith(el, render, { animate = false } = {}) {
+  const tmp = document.createElement(el.tagName);
+  render(tmp);
+  const html = tmp.innerHTML;
+  if (el._html === html && el.childNodes.length) return false;
+  el.classList.toggle('no-enter', !animate);
+  el.replaceChildren(...tmp.childNodes);
+  el._html = html;
+  return true;
+}
+
+/**
  * Keyed list reconciliation: re-uses DOM nodes whose HTML did not change,
  * animates new nodes in, old nodes out, and moved nodes with FLIP.
  */

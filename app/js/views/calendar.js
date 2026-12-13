@@ -2,7 +2,7 @@
 // drag to create / move / resize, drop tasks to time-block, ICS subscriptions.
 import { store } from '../store.js';
 import * as M from '../model.js';
-import { $, $$, h, esc, clamp, dstr, pdate, addDays, addDaysStr, startOfDay, startOfWeek, startOfMonth, sameDay, fmt, fmtTime, fmtHour, fmtDur, minutesOfDay, combine, today, relDay, relDayLower, diffDays, plural } from '../util.js';
+import { $, $$, h, esc, clamp, dstr, pdate, addDays, addDaysStr, startOfDay, startOfWeek, startOfMonth, sameDay, fmt, fmtTime, fmtHour, fmtDur, minutesOfDay, combine, today, relDay, relDayLower, diffDays, plural, paint } from '../util.js';
 import { icon } from '../icons.js';
 import { menu, modal, toast, promptDialog, confirmDialog, swatchesHTML, bindSwatches, popover } from '../ui.js';
 import { openEventEditor } from '../eventeditor.js';
@@ -10,7 +10,7 @@ import { openTask } from '../panel.js';
 import { completeWithFx, urgencyAttrs } from '../taskrow.js';
 import { openTaskEditor } from '../taskeditor.js';
 import { openDiaryEditor } from '../diaryeditor.js';
-import { syncAll, syncFeed, addSubscription } from '../feeds.js';
+import { syncAll, syncFeed, addSubscription, feedCheckedAt } from '../feeds.js';
 import { syncNow as msSyncNow, disableCalendar } from '../mssync.js';
 import { gSyncNow, disableCalendar as disableGoogleCalendar } from '../gsync.js';
 
@@ -76,37 +76,42 @@ export default {
       <div class="vh-actions">
         <div class="cal-nav"><button class="btn btn-ghost" data-act="today">Today</button><button class="icon-btn" data-act="prev" aria-label="Previous">${icon('chev-l')}</button><button class="icon-btn" data-act="next" aria-label="Next">${icon('chev-r')}</button></div>
         <div class="seg" data-role="view">${Object.entries(VIEWS).map(([k, v]) => `<button data-view="${k}">${v}</button>`).join('')}</div>
-        <button class="btn btn-ghost" data-act="tasks" data-tip="Show tasks with due dates">${icon('check-circle', 16)}Tasks</button>
-        <button class="btn btn-ghost" data-act="diary" data-tip="Show diary entries">${icon('book', 16)}Diary</button>
-        <button class="icon-btn" data-act="fit" data-tip="Fit all 24 hours on screen">${icon('expand', 18)}</button>
-        <button class="icon-btn" data-act="sync" data-tip="Sync subscribed calendars">${icon('refresh', 18)}</button>
-        <button class="btn btn-primary" data-act="new">${icon('plus', 16)}New</button>
+        <button class="btn btn-ghost" data-act="tasks" data-tip="Show tasks with due dates" aria-label="Tasks">${icon('check-circle', 16)}<span class="lbl">Tasks</span></button>
+        <button class="btn btn-ghost" data-act="diary" data-tip="Show diary entries" aria-label="Diary">${icon('book', 16)}<span class="lbl">Diary</span></button>
+        <button class="icon-btn" data-act="fit" data-tip="Fit all 24 hours on screen" aria-label="Fit all 24 hours">${icon('expand', 18)}</button>
+        <button class="icon-btn" data-act="sync" data-tip="Sync subscribed calendars" aria-label="Sync">${icon('refresh', 18)}</button>
+        <button class="btn btn-primary" data-act="new" aria-label="New">${icon('plus', 16)}<span class="lbl">New</span></button>
       </div>
     </header>
     <div class="cal-layout">
       <aside class="cal-side">
         <section class="card mini-cal"></section>
         <section class="card cal-list"></section>
-        <section class="card tray"><h4>${icon('target', 15)}Time-block a task</h4><p class="muted small">Drag onto the calendar to reserve time for it.</p><div class="tray-list"></div></section>
+        <section class="card tray"><h4>${icon('target', 15)}Time-block a task</h4><p class="muted small">Drag onto the calendar to reserve time for it. To take something off, drag it to the bin that appears, or right-click it.</p><div class="tray-list"></div></section>
       </aside>
       <section class="cal-main card"></section>
     </div>`;
+    outEl?.remove();
+    outEl = h(`<div class="cal-out" hidden>${icon('trash', 17)}<span>Drop here to take it off the calendar</span></div>`);
+    document.body.append(outEl); // fixed to the screen, outside the page's own animations
+    outEl.addEventListener('dragover', onDragOver);
+    outEl.addEventListener('dragleave', onDragLeave);
+    outEl.addEventListener('drop', onDrop);
     root.addEventListener('click', onClick);
+    root.addEventListener('pointerdown', onPressStart, true);
     root.addEventListener('pointerdown', onPointerDown);
+    root.addEventListener('contextmenu', onContext);
     root.addEventListener('dragover', onDragOver);
     root.addEventListener('dragleave', onDragLeave);
     root.addEventListener('drop', onDrop);
     root.addEventListener('dragstart', onDragStart);
+    root.addEventListener('dragend', onDragEnd);
     addEventListener('resize', onResize);
     render(true);
   },
-  unmount() { removeEventListener('resize', onResize); },
+  unmount() { removeEventListener('resize', onResize); outEl?.remove(); outEl = null; },
   update(meta = {}) { if (root?.isConnected && meta.source !== 'panel-text' && meta.source !== 'fold') render(false, meta); },
-  tick() {
-    if (!root?.isConnected) return;
-    const line = root.querySelector('.now-line');
-    if (line) line.style.top = (minutesOfDay(new Date()) / 60) * HOUR_H + 'px';
-  },
+  tick() { if (root?.isConnected) placeNowLine(); },
   onKey(e) {
     const k = e.key.toLowerCase();
     if (k === 't') { anchor = startOfDay(new Date()); render(true); return true; }
@@ -165,6 +170,8 @@ function render(resetScroll = false) {
   const main = $('.cal-main', root);
   const prevScroll = main.querySelector('.wk-scroll')?.scrollTop;
   main.dataset.view = v;
+  animateMain = resetScroll; // entrance animations only for a fresh view, never for background updates
+  if (resetScroll) main.classList.remove('no-enter');
   $('.cal-layout', root).classList.toggle('wide', v === 'year'); // the year has its own side list
   if (v === 'month') renderMonth(main, from);
   else if (v === 'year') {
@@ -174,7 +181,11 @@ function render(resetScroll = false) {
     if (!resetScroll && keep != null) box.scrollTop = keep;
     else if (narrow() && now) box.scrollTop = now.getBoundingClientRect().top - box.getBoundingClientRect().top - 8; // phones: start at this month
   }
-  else if (v === 'agenda') renderAgenda(main, from, to);
+  else if (v === 'agenda') {
+    const keep = main.querySelector('.agenda')?.scrollTop;
+    renderAgenda(main, from, to);
+    if (!resetScroll && keep != null) main.querySelector('.agenda').scrollTop = keep;
+  }
   else {
     const fit = fitOn();
     if (!fit) HOUR_H = HOUR_DEFAULT;
@@ -212,33 +223,33 @@ function renderMini(from, to) {
     const inRange = d >= from && d < to;
     cells += `<button class="mc-d ${d.getMonth() !== miniMonth.getMonth() ? 'other' : ''} ${ds === today() ? 'today' : ''} ${inRange ? 'sel' : ''} ${busy.has(ds) ? 'busy' : ''}" data-goto="${ds}">${d.getDate()}</button>`;
   }
-  $('.mini-cal', root).innerHTML = `<div class="mc-h"><b>${fmt(miniMonth, { month: 'long', year: 'numeric' })}</b><button class="icon-btn xs" data-act="mprev">${icon('chev-l', 14)}</button><button class="icon-btn xs" data-act="mnext">${icon('chev-r', 14)}</button></div>
-    <div class="mc-grid">${heads.map(x => `<span>${x}</span>`).join('')}${cells}</div>`;
+  paint($('.mini-cal', root), `<div class="mc-h"><b>${fmt(miniMonth, { month: 'long', year: 'numeric' })}</b><button class="icon-btn xs" data-act="mprev">${icon('chev-l', 14)}</button><button class="icon-btn xs" data-act="mnext">${icon('chev-r', 14)}</button></div>
+    <div class="mc-grid">${heads.map(x => `<span>${x}</span>`).join('')}${cells}</div>`);
 }
 
 function renderCalList() {
   const cals = store.state.calendars;
-  $('.cal-list', root).innerHTML = `<div class="cl-h"><h4>Calendars</h4><button class="icon-btn xs" data-act="addcal" data-tip="Add calendar">${icon('plus', 15)}</button></div>
+  paint($('.cal-list', root), `<div class="cl-h"><h4>Calendars</h4><button class="icon-btn xs" data-act="addcal" data-tip="Add calendar">${icon('plus', 15)}</button></div>
     ${cals.map(c => {
       const feed = store.state.feeds[c.id];
       return `<label class="cl-row" style="--c:${c.color}">
         <input type="checkbox" class="cb-color" data-vis="${c.id}" ${c.visible !== false ? 'checked' : ''}>
         <span class="cl-name">${esc(c.name)}</span>
-        ${c.type === 'ics' ? `<span class="cl-badge ${feed?.error ? 'err' : ''}" data-tip="${feed?.error ? esc(feed.error) : feed?.syncedAt ? 'Synced ' + fmt(new Date(feed.syncedAt), { hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' }) : 'Not synced yet'}">${icon(feed?.error ? 'alert' : 'link', 12)}</span>` : ''}
+        ${c.type === 'ics' ? `<span class="cl-badge ${feed?.error ? 'err' : ''}" data-tip="${feed?.error ? esc(feed.error) : feedCheckedAt(c.id) ? 'Synced ' + fmt(new Date(feedCheckedAt(c.id)), { hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' }) : 'Not synced yet'}">${icon(feed?.error ? 'alert' : 'link', 12)}</span>` : ''}
         ${c.type === 'outlook' ? `<span class="cl-badge ms ${c.msGone ? 'err' : ''}" data-tip="${c.msGone ? 'No longer available in Outlook' : c.canEdit === false ? 'Outlook · read-only' : 'Two-way with Outlook'}">${icon(c.msGone ? 'alert' : 'cloud-sync', 12)}</span>` : ''}
         ${c.type === 'google' ? `<span class="cl-badge gg ${c.gGone ? 'err' : ''}" data-tip="${c.gGone ? 'No longer available in Google Calendar' : c.canEdit === false ? 'Google · read-only' : 'Two-way with Google Calendar'}">${icon(c.gGone ? 'alert' : 'cloud-sync', 12)}</span>` : ''}
         <button class="icon-btn xs cl-more" data-calmenu="${c.id}">${icon('more', 14)}</button>
       </label>`;
-    }).join('')}`;
+    }).join('')}`);
 }
 
 function renderTray() {
   const blocked = new Set(store.state.events.filter(e => e.taskId && new Date(e.end || e.start) >= startOfDay(new Date())).map(e => e.taskId));
   const tasks = store.state.tasks.filter(t => !M.isDone(t) && !blocked.has(t.id) && (M.inMyDay(t) || (t.due && M.daysUntilDue(t) <= 7) || t.priority >= 3))
     .sort((a, b) => M.smartScore(b) - M.smartScore(a)).slice(0, 10);
-  $('.tray-list', root).innerHTML = tasks.length ? tasks.map(t => `<div class="tray-task" draggable="true" data-task="${t.id}" style="--c:${M.listColor(t)};--pc:${M.PRIO[t.priority].color}">
+  paint($('.tray-list', root), tasks.length ? tasks.map(t => `<div class="tray-task" draggable="true" data-task="${t.id}" style="--c:${M.listColor(t)};--pc:${M.PRIO[t.priority].color}">
       <i class="pdot"></i><span>${esc(t.title)}</span><small>${fmtDur(M.remainingMinutes(t) * 60)}</small></div>`).join('')
-    : '<p class="muted small">Everything important already has time reserved. 🎉</p>';
+    : '<p class="muted small">Everything important already has time reserved. 🎉</p>');
 }
 
 /* ----------------------------------------------------------- week/day */
@@ -298,7 +309,7 @@ function chipHTML(i, { time = false } = {}) {
 function taskChipHTML(t) {
   const ua = urgencyAttrs(t);
   const head = M.children(t.id).length > 0;
-  return `<div class="chip-ev task ${M.isOverdue(t) ? 'over' : ''} ${head ? 'head' : ''}" data-task="${t.id}" data-urg-task="${t.id}" ${ua.attr} draggable="true" style="--c:${M.PRIO[t.priority].color};${ua.style}"><button class="mini-check" data-check="${t.id}">${icon('check', 9)}</button>${head ? icon('layers', 10) : ''}<span class="cx">${esc(t.title)}</span></div>`;
+  return `<div class="chip-ev ctask ${M.isOverdue(t) ? 'over' : ''} ${head ? 'head' : ''}" data-task="${t.id}" data-urg-task="${t.id}" ${ua.attr} draggable="true" style="--c:${M.PRIO[t.priority].color};${ua.style}"><button class="mini-check" data-check="${t.id}">${icon('check', 9)}</button>${head ? icon('layers', 10) : ''}<span class="cx">${esc(t.title)}</span></div>`;
 }
 
 function renderWeek(main, from, days) {
@@ -326,17 +337,28 @@ function renderWeek(main, from, days) {
     const tks = tasks.filter(t => t.due === ds && t.dueTime).map(t => {
       const [hh, mm] = t.dueTime.split(':').map(Number);
       const ua = urgencyAttrs(t);
-      return `<div class="ev task-ev" data-task="${t.id}" data-urg-task="${t.id}" ${ua.attr} style="top:${((hh * 60 + mm) / 60) * HOUR_H}px;--c:${M.PRIO[t.priority].color};${ua.style}"><button class="mini-check" data-check="${t.id}">${icon('check', 9)}</button><span>${esc(t.title)}</span></div>`;
+      return `<div class="ev task-ev" draggable="true" data-task="${t.id}" data-urg-task="${t.id}" ${ua.attr} style="top:${((hh * 60 + mm) / 60) * HOUR_H}px;--c:${M.PRIO[t.priority].color};${ua.style}"><button class="mini-check" data-check="${t.id}">${icon('check', 9)}</button><span>${esc(t.title)}</span></div>`;
     }).join('');
     const isToday = sameDay(d, now);
-    return `<div class="wk-col ${isToday ? 'today' : ''} ${d.getDay() % 6 === 0 ? 'wkend' : ''}" data-date="${ds}">${segs.map(evHTML).join('')}${tks}${isToday ? `<div class="now-line" style="top:${(minutesOfDay(now) / 60) * HOUR_H}px"><i></i></div>` : ''}</div>`;
+    // the now line's position is set separately (placeNowLine), so the HTML doesn't change every minute
+    return `<div class="wk-col ${isToday ? 'today' : ''} ${d.getDay() % 6 === 0 ? 'wkend' : ''}" data-date="${ds}">${segs.map(evHTML).join('')}${tks}${isToday ? '<div class="now-line"><i></i></div>' : ''}</div>`;
   }).join('');
-  main.innerHTML = `<div class="wk ${fitOn() ? 'fit' : ''}" style="--cols:${days};--hh:${HOUR_H}px;--ds:${st.dayStart * HOUR_H}px;--de:${st.dayEnd * HOUR_H}px">
+  paintMain(main, `<div class="wk ${fitOn() ? 'fit' : ''}" style="--cols:${days};--hh:${HOUR_H}px;--ds:${st.dayStart * HOUR_H}px;--de:${st.dayEnd * HOUR_H}px">
     <div class="wk-head"><div class="wk-gut"></div>${head}</div>
     <div class="wk-allday"><div class="wk-gut">all day</div>${allday}</div>
     <div class="wk-scroll"><div class="wk-body" style="height:${24 * HOUR_H}px"><div class="wk-hours">${hours}</div><div class="wk-cols">${cols}</div></div></div>
-  </div>`;
+  </div>`);
+  placeNowLine();
 }
+
+function placeNowLine() {
+  const line = root?.querySelector('.now-line');
+  if (line) line.style.top = (minutesOfDay(new Date()) / 60) * HOUR_H + 'px';
+}
+
+/** Repaint the main area only if it changed; entrance animations only on a fresh view (see render). */
+let animateMain = false;
+const paintMain = (main, html) => paint(main, html, { animate: animateMain });
 
 /* -------------------------------------------------------------- month */
 function renderMonth(main, from) {
@@ -354,12 +376,15 @@ function renderMonth(main, from) {
     const dayTasks = tasks.filter(t => t.due === ds);
     const chips = [...dayEvs.map(i => chipHTML(i, { time: true })), ...dayTasks.map(taskChipHTML), ...diary.filter(i => i.diary.date === ds).map(diaryChipHTML)];
     const max = 3;
+    // phones show coloured dots instead of chips (there's no room for text)
+    const dots = [...dayEvs.map(i => M.eventColor(i)), ...dayTasks.map(t => M.PRIO[t.priority].color), ...diary.filter(i => i.diary.date === ds).map(() => '#f7b955')];
     cells += `<div class="mo-cell ${d.getMonth() !== anchor.getMonth() ? 'other' : ''} ${ds === today() ? 'today' : ''} ${d.getDay() % 6 === 0 ? 'wkend' : ''}" data-date="${ds}" style="--i:${k}">
-      <div class="mo-num"><button data-goto="${ds}">${d.getDate() === 1 ? fmt(d, { month: 'short' }) + ' ' : ''}${d.getDate()}</button></div>
+      <div class="mo-num"><button data-goto="${ds}">${d.getDate() === 1 ? `<span class="mo-mon">${fmt(d, { month: 'short' })} </span>` : ''}${d.getDate()}</button></div>
       <div class="mo-evs">${chips.slice(0, max).join('')}</div>
-      ${chips.length > max ? `<button class="mo-more" data-goto="${ds}">+${chips.length - max} more</button>` : ''}</div>`;
+      ${chips.length > max ? `<button class="mo-more" data-goto="${ds}">+${chips.length - max} more</button>` : ''}
+      ${dots.length ? `<div class="mo-dots">${dots.slice(0, 4).map(c => `<i style="--c:${c}"></i>`).join('')}${dots.length > 4 ? '<b>+</b>' : ''}</div>` : ''}</div>`;
   }
-  main.innerHTML = `<div class="mo"><div class="mo-head">${heads}</div><div class="mo-grid">${cells}</div></div>`;
+  paintMain(main, `<div class="mo"><div class="mo-head">${heads}</div><div class="mo-grid">${cells}</div></div>`);
 }
 
 /* --------------------------------------------------------------- year */
@@ -423,13 +448,13 @@ function renderYear(main, from) {
   }
   const upcoming = hl.filter(x => x.ds >= td);
   const shown = (upcoming.length ? upcoming : hl).slice(0, 24);
-  main.innerHTML = `<div class="yr">
+  paintMain(main, `<div class="yr">
     <div class="yr-months">${months}</div>
     <aside class="yr-side">
       <h4>${icon('star', 15)}${upcoming.length ? 'Coming up' : 'Highlights'} in ${y}</h4>
       ${shown.length ? `<div class="yr-hls">${shown.map(x => x.html).join('')}</div>` : `<p class="muted small">Nothing marked important yet. Star an event, or give a task High or Urgent priority, and it shows here.</p>`}
       <div class="yr-legend"><span><i class="lg-load"></i>Busier</span><span><i class="lg-imp"></i>Important</span><span><i class="lg-diary"></i>Diary</span></div>
-    </aside></div>`;
+    </aside></div>`);
 }
 
 function yearDayPopover(btn) {
@@ -489,15 +514,16 @@ function renderAgenda(main, from, to) {
     if (!evs.length && !tks.length && !dy.length) continue;
     html += `<div class="ag-day" style="--i:${n++}"><div class="ag-date ${ds === today() ? 'today' : ''}"><b>${d.getDate()}</b><span>${fmt(d, { weekday: 'short' })}<br>${fmt(d, { month: 'short' })}</span></div><div class="ag-items">
       ${evs.map(i => `<div class="ag-ev" data-key="${esc(i.key)}" style="--c:${M.eventColor(i)}"><span class="ag-t">${i.allDay ? 'All day' : `${fmtTime(i.start)}<small>${fmtTime(i.end)}</small>`}</span><i></i><div><b>${esc(i.ev.title)}</b>${i.ev.location ? `<span>${icon('pin', 12)}${esc(i.ev.location)}</span>` : ''}</div></div>`).join('')}
-      ${tks.map(t => { const ua = urgencyAttrs(t); return `<div class="ag-ev task" data-task="${t.id}" data-urg-task="${t.id}" ${ua.attr} style="--c:${M.PRIO[t.priority].color};${ua.style}"><span class="ag-t">${t.dueTime ? fmtTime(combine(t.due, t.dueTime)) : 'Due'}</span><i></i><div><b>${esc(t.title)}</b><span>${esc([...M.ancestors(t).map(a => a.title), M.list(t.listId)?.name || ''].filter(Boolean).join(' › '))}</span></div></div>`; }).join('')}
+      ${tks.map(t => { const ua = urgencyAttrs(t); return `<div class="ag-ev ctask" data-task="${t.id}" data-urg-task="${t.id}" ${ua.attr} style="--c:${M.PRIO[t.priority].color};${ua.style}"><span class="ag-t">${t.dueTime ? fmtTime(combine(t.due, t.dueTime)) : 'Due'}</span><i></i><div><b>${esc(t.title)}</b><span>${esc([...M.ancestors(t).map(a => a.title), M.list(t.listId)?.name || ''].filter(Boolean).join(' › '))}</span></div></div>`; }).join('')}
       ${dy.map(i => `<div class="ag-ev diary" data-diary="${i.diary.id}"><span class="ag-t">${i.allDay ? 'Diary' : fmtTime(i.start)}</span><i></i><div><b>${esc(i.diary.title || 'Diary entry')}</b>${i.diary.notes ? `<span>${esc(i.diary.notes.slice(0, 90))}</span>` : ''}</div></div>`).join('')}
     </div></div>`;
   }
-  main.innerHTML = `<div class="agenda">${html || `<div class="empty"><div class="empty-art">${icon('calendar', 34)}</div><h3>Nothing in the next 30 days</h3><p>Enjoy the open space — or plan something.</p></div>`}</div>`;
+  paintMain(main, `<div class="agenda">${html || `<div class="empty"><div class="empty-art">${icon('calendar', 34)}</div><h3>Nothing in the next 30 days</h3><p>Enjoy the open space — or plan something.</p></div>`}</div>`);
 }
 
 /* --------------------------------------------------------- interactions */
 function onClick(e) {
+  if (Date.now() < suppressClickUntil) return; // the tap that ended a long press
   const t = e.target;
   const chk = t.closest('[data-check]');
   if (chk) { e.stopPropagation(); completeWithFx(chk.dataset.check, null, chk); return; }
@@ -520,7 +546,10 @@ function onClick(e) {
   const cm = t.closest('[data-calmenu]');
   if (cm) { e.preventDefault(); calMenu(cm, cm.dataset.calmenu); return; }
   const cell = t.closest('.mo-cell');
-  if (cell && !t.closest('.chip-ev, button')) { openEventEditor({ start: combine(cell.dataset.date, '09:00'), end: combine(cell.dataset.date, '10:00') }); return; }
+  if (cell && !t.closest('.chip-ev, button')) {
+    if (narrow()) { anchor = pdate(cell.dataset.date); saveView('day'); render(true); return; } // phones: a tap opens the day
+    openEventEditor({ start: combine(cell.dataset.date, '09:00'), end: combine(cell.dataset.date, '10:00') }); return;
+  }
   const adCell = t.closest('.wk-ad');
   if (adCell && !t.closest('.chip-ev')) { openEventEditor({ start: pdate(adCell.dataset.date), allDay: true }); return; }
   const b = t.closest('[data-act]');
@@ -631,7 +660,9 @@ function onPointerDown(e) {
     let dMin = 0, dDay = 0;
     const move = ev => {
       if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+      if (!moved && mode === 'move') showOut(true);
       moved = true;
+      outZone()?.classList.toggle('hot', overOut(ev.clientX, ev.clientY));
       if (!editable) return;
       evEl.classList.add('dragging');
       dMin = snap(((ev.clientY - y0) / HOUR_H) * 60);
@@ -649,10 +680,14 @@ function onPointerDown(e) {
         evEl.querySelector('.ev-s').textContent = `${fmtTime(ns)} – ${fmtTime(new Date(ns.getTime() + (inst.end - inst.start)))}`;
       }
     };
-    const up = () => {
+    const up = ev => {
       cols.removeEventListener('pointermove', move);
       cols.removeEventListener('pointerup', up);
       cols.removeEventListener('pointercancel', up);
+      const out = moved && ev?.type === 'pointerup' && overOut(ev.clientX, ev.clientY);
+      showOut(false);
+      if (Date.now() < suppressClickUntil) { render(); return; } // a long press opened the menu instead
+      if (out) { render(); removeEvent(inst); return; } // dropped on "take it off the calendar"
       if (!moved) { openEventEditor({ inst }); return; }
       if (!editable) { toast(inst.ev.readonly ? (inst.ev.ms || inst.ev.g ? 'Only the organizer can move this meeting.' : 'Subscribed events are read-only.') : 'Recurring events: open the event to change the series.', { icon: 'info' }); render(); return; }
       if (mode === 'resize') {
@@ -704,38 +739,134 @@ function onPointerDown(e) {
 }
 const hhmm = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 
-/* HTML5 drag & drop: tasks from tray/lists, chips between month cells */
+/* ------------------------------------------------- taking things off the calendar */
+// While something on the calendar is dragged, a drop zone appears. Drop a task
+// there to clear its date (it stays in your tasks), or a time block / event to
+// delete it. Right-click (long-press on a phone) gives the same choices.
+let dragKind = null; // 'due' (a task on the calendar), 'tray' (a task not on it yet), 'event'
+let outEl = null;
+const outZone = () => outEl;
+function showOut(on) { const z = outZone(); if (z) { z.hidden = !on; z.classList.remove('hot'); } }
+const overOut = (x, y) => !!document.elementFromPoint(x, y)?.closest('.cal-out');
+
+function withUndo(msg, fn, ic = 'calendar') {
+  const snap = store.snapshot();
+  fn();
+  toast(msg, { icon: ic, action: { label: 'Undo', fn: () => store.restore(snap) } });
+}
+function takeTaskOff(id) {
+  const t = M.task(id);
+  if (!t?.due) return;
+  withUndo(`“${t.title}” is off the calendar. It’s still in your tasks.`, () => M.updateTask(id, { due: null, dueTime: null }));
+}
+function removeEvent(inst) {
+  const ev = inst.ev;
+  if (ev.readonly) { toast(ev.ms || ev.g ? 'Only the organiser can remove this meeting.' : 'Subscribed calendars are read-only. You can hide the whole calendar instead.', { icon: 'info' }); return; }
+  if (ev.rrule) { toast('This one repeats. Open it to delete the series.', { icon: 'info', action: { label: 'Open', fn: () => openEventEditor({ inst }) } }); return; }
+  withUndo(ev.taskId ? `Removed the time block for “${ev.title}”` : `Deleted “${ev.title}”`, () => M.deleteEvent(ev.id), 'trash');
+}
+
+/** The right-click / long-press menu for anything on the calendar. */
+function itemMenu(el, at) {
+  if (el.dataset.diary) {
+    const d = (store.state.diary || []).find(x => x.id === el.dataset.diary);
+    if (!d) return;
+    menu(at, [
+      { label: 'Open diary entry', icon: 'book', fn: () => openDiaryEditor({ id: d.id }) },
+      d.time ? { label: 'Make it all day', icon: 'calendar', fn: () => M.saveDiary({ id: d.id, time: null, end: null }) } : null,
+      '-',
+      { label: 'Delete entry', icon: 'trash', danger: true, fn: () => withUndo('Diary entry deleted', () => M.deleteDiary(d.id), 'trash') },
+    ]);
+    return;
+  }
+  const taskId = el.dataset.task;
+  if (taskId) {
+    const t = M.task(taskId);
+    if (!t) return;
+    menu(at, [
+      { label: 'Open task', icon: 'edit', fn: () => openTask(taskId) },
+      !M.isDone(t) ? { label: 'Mark complete', icon: 'check', fn: () => completeWithFx(taskId) } : null,
+      t.dueTime ? { label: 'Make it all day', icon: 'calendar', fn: () => M.updateTask(taskId, { dueTime: null }) } : null,
+      t.due ? '-' : null,
+      t.due ? { label: 'Take off the calendar', icon: 'x', danger: true, fn: () => takeTaskOff(taskId) } : null,
+    ]);
+    return;
+  }
+  const inst = instMap.get(el.dataset.key);
+  if (!inst) return;
+  const ev = inst.ev, removable = !ev.readonly && !ev.rrule;
+  menu(at, [
+    { label: ev.readonly ? 'Details' : 'Open event', icon: 'edit', fn: () => openEventEditor({ inst }) },
+    ev.taskId && M.task(ev.taskId) ? { label: 'Open the task', icon: 'check-circle', fn: () => openTask(ev.taskId) } : null,
+    removable ? '-' : null,
+    removable ? { label: ev.taskId ? 'Remove time block' : 'Delete event', icon: 'trash', danger: true, fn: () => removeEvent(inst) } : null,
+  ]);
+}
+const ITEM = '.chip-ev, .ev:not(.ghost), .ag-ev, .task-ev, .yp-row, .yr-hl';
+function onContext(e) {
+  const el = e.target.closest(ITEM);
+  if (!el || !el.matches('[data-task], [data-key], [data-diary]')) return;
+  e.preventDefault();
+  itemMenu(el, { x: e.clientX, y: e.clientY });
+}
+// Phones have no right-click: a long press opens the same menu.
+let pressT = 0, suppressClickUntil = 0;
+function onPressStart(e) {
+  if (e.pointerType !== 'touch') return;
+  const el = e.target.closest(ITEM);
+  if (!el || !el.matches('[data-task], [data-key], [data-diary]')) return;
+  const x = e.clientX, y = e.clientY;
+  clearTimeout(pressT);
+  const off = () => { removeEventListener('pointermove', cancel, true); removeEventListener('pointerup', cancel, true); removeEventListener('pointercancel', cancel, true); };
+  const cancel = ev => { if (ev.type !== 'pointermove' || Math.hypot(ev.clientX - x, ev.clientY - y) > 8) { clearTimeout(pressT); off(); } };
+  addEventListener('pointermove', cancel, true); addEventListener('pointerup', cancel, true); addEventListener('pointercancel', cancel, true);
+  pressT = setTimeout(() => { off(); suppressClickUntil = Date.now() + 800; navigator.vibrate?.(10); itemMenu(el, { x, y: y + 10 }); }, 550);
+}
+
+/* HTML5 drag & drop: tasks from the tray, tasks and chips already on the calendar */
 function onDragStart(e) {
   const chip = e.target.closest('.chip-ev[data-key]');
-  if (chip) { e.dataTransfer.setData('text/x-event', chip.dataset.key); e.dataTransfer.effectAllowed = 'move'; return; }
+  if (chip) { e.dataTransfer.setData('text/x-event', chip.dataset.key); e.dataTransfer.effectAllowed = 'move'; dragKind = 'event'; showOut(true); return; }
   const tk = e.target.closest('[data-task]');
-  if (tk) { e.dataTransfer.setData('text/x-task', tk.dataset.task); e.dataTransfer.effectAllowed = 'move'; }
+  if (tk) {
+    e.dataTransfer.setData('text/x-task', tk.dataset.task); e.dataTransfer.effectAllowed = 'move';
+    dragKind = tk.closest('.tray') ? 'tray' : 'due';
+    if (dragKind === 'due') showOut(true);
+  }
 }
+function onDragEnd() { dragKind = null; showOut(false); dropGhost?.remove(); dropGhost = null; }
 
 let dropGhost = null;
 function onDragOver(e) {
   const types = e.dataTransfer.types;
   const isTask = types.includes('text/x-task'), isEv = types.includes('text/x-event');
   if (!isTask && !isEv) return;
+  if (e.target.closest('.cal-out')) {
+    if (dragKind && dragKind !== 'tray') { e.preventDefault(); outZone().classList.add('hot'); }
+    return;
+  }
   const col = e.target.closest('.wk-col');
   const cell = e.target.closest('.mo-cell, .wk-ad');
   if (col && isTask) {
     e.preventDefault();
     const t = M.task(draggingTask);
     const mins = Math.floor((((e.clientY - col.getBoundingClientRect().top) / HOUR_H) * 60) / 15) * 15;
-    const dur = t ? M.remainingMinutes(t) * M.estimateFactor().factor : 60;
+    const due = dragKind === 'due'; // moving a task's due time, not reserving time for it
+    const dur = due ? 30 : t ? M.remainingMinutes(t) * M.estimateFactor().factor : 60;
     if (!dropGhost) dropGhost = h(`<div class="ev ghost drop"><div class="ev-t"></div><div class="ev-s"></div></div>`);
     if (dropGhost.parentElement !== col) col.append(dropGhost);
     dropGhost.style.top = (mins / 60) * HOUR_H + 'px';
     dropGhost.style.height = (Math.round(dur / 15) * 15 / 60) * HOUR_H - 2 + 'px';
     dropGhost.querySelector('.ev-t').textContent = t?.title || 'Task';
-    dropGhost.querySelector('.ev-s').textContent = fmtTime(combine(col.dataset.date, hhmm(mins)));
+    dropGhost.querySelector('.ev-s').textContent = (due ? 'Due ' : '') + fmtTime(combine(col.dataset.date, hhmm(mins)));
     dropGhost.dataset.mins = mins;
     return;
   }
   if (cell) { e.preventDefault(); $$('.drop-hl', root).forEach(x => x !== cell && x.classList.remove('drop-hl')); cell.classList.add('drop-hl'); }
 }
 function onDragLeave(e) {
+  const z = e.target.closest?.('.cal-out');
+  if (z && !z.contains(e.relatedTarget)) z.classList.remove('hot');
   const col = e.target.closest('.wk-col');
   if (dropGhost && col && !col.contains(e.relatedTarget)) { dropGhost.remove(); dropGhost = null; }
   const cell = e.target.closest('.mo-cell, .wk-ad');
@@ -746,17 +877,36 @@ function onDrop(e) {
   const cell = e.target.closest('.mo-cell, .wk-ad');
   const taskId = e.dataTransfer.getData('text/x-task');
   const evKey = e.dataTransfer.getData('text/x-event');
+  const kind = dragKind;
   $$('.drop-hl', root).forEach(x => x.classList.remove('drop-hl'));
+  if (e.target.closest('.cal-out')) {
+    e.preventDefault();
+    onDragEnd();
+    if (taskId && kind === 'due') takeTaskOff(taskId);
+    else if (evKey) { const inst = instMap.get(evKey); if (inst) removeEvent(inst); }
+    return;
+  }
   if (col && taskId) {
     e.preventDefault();
     const mins = +(dropGhost?.dataset.mins || 540);
     dropGhost?.remove(); dropGhost = null;
+    if (kind === 'due') { // a task already on the calendar: move its due time
+      M.updateTask(taskId, { due: col.dataset.date, dueTime: hhmm(mins) });
+      toast(`Due ${relDayLower(col.dataset.date)} at ${fmtTime(combine(col.dataset.date, hhmm(mins)))}`, { type: 'success', icon: 'calendar' });
+      return;
+    }
     const start = pdate(col.dataset.date); start.setMinutes(mins);
     const res = M.blockTask(taskId, { start });
     if (res) toast(`Time-blocked “${M.task(taskId).title}”`, { type: 'success', icon: 'calendar-plus' });
     return;
   }
-  if (cell && taskId) { e.preventDefault(); M.updateTask(taskId, { due: cell.dataset.date }); toast(`Due ${relDayLower(cell.dataset.date)}`, { type: 'success', icon: 'calendar' }); return; }
+  if (cell && taskId) {
+    e.preventDefault();
+    const allDayRow = cell.classList.contains('wk-ad'); // dropped in the all-day row: no time any more
+    M.updateTask(taskId, allDayRow ? { due: cell.dataset.date, dueTime: null } : { due: cell.dataset.date });
+    toast(`Due ${relDayLower(cell.dataset.date)}${allDayRow ? ', all day' : ''}`, { type: 'success', icon: 'calendar' });
+    return;
+  }
   if (cell && evKey) {
     e.preventDefault();
     const inst = instMap.get(evKey);

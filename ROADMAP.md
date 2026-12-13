@@ -90,9 +90,12 @@ Each feature below has a reason behind it. The last column says how to push each
 | **Head tasks** | Nested subtasks, any depth: indented lists with folding, roll-up progress, a breadcrumb in the panel, and moves and deletes that carry the subtasks along. |
 | **Diary** | A page per day of what you did (entries, completed tasks, focus time), with a one-line entry box that understands past dates and time ranges. |
 | **Desktop wallpaper** | A Wallpaper Engine project generated from Settings: live through online sync (read-only), or a snapshot without it. |
+| **Phone polish** | Fits around the notch, Dynamic Island and home bar; no more flicker or scroll jumps when syncs land; compact calendar toolbar and month dots on phones. |
+| **Calendar removal** | Drag a task, time block or event onto the bin to take it off the calendar (with Undo), or right-click / long-press for a menu. |
+| **Wallpaper link** | The wallpaper stays in sync by pasting the device link into its Device link setting; the downloaded file holds no key. |
 
 **Next in this area:**
-- A **read-only key** for the wallpaper, so the file on your PC can't change your data (needs a small script update and redeploy).
+- A **read-only key** for the wallpaper, so the link pasted into Wallpaper Engine can't change your data (needs a small script update and redeploy).
 - Urgency in **sorting**: an "Urgency" sort, and urgency as a factor in Plan my day.
 - Head tasks on the **Timeline** as roll-up bars spanning their subtasks.
 

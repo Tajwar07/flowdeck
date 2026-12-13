@@ -147,6 +147,8 @@ The app saves about half a second after each change. The dot in the top bar is g
   - Drag on the grid to create an event. Drag an event to move it, or drag its edge to resize it.
   - The event editor covers repeats, reminders, colour, location and notes.
 - **Tasks and diary on the calendar:** tasks with a due time appear on the grid at that time; tasks with only a date sit in the all-day row. Diary entries show the same way, in amber. The **Tasks** and **Diary** buttons hide either. Drag a task from the **Time-block** tray onto the calendar to reserve time for it.
+- **Moving and removing:** drag a timed task to another time or day, or into the all-day row to make it all-day. To take something off the calendar, drag it onto the bin that appears at the bottom: a task keeps existing but loses its date; a time block or event is deleted. Every removal has **Undo**. Or right-click anything on the calendar (long-press on a phone) for Open, Complete, Make all-day, Take off the calendar, Remove time block or Delete event.
+- **On a phone:** Month view shows coloured dots per day (tap a day to open it), and the Agenda puts each date above its items.
 - **Sync from Outlook, Google or iCloud:** subscribe to any calendar's ICS link, read-only and refreshed automatically. See [Calendar sync](#calendar-sync) below.
 - **Import and export `.ics`** files.
 
@@ -195,8 +197,8 @@ A three-step guided ritual:
 ### Desktop wallpaper (Wallpaper Engine)
 - Settings → **Desktop wallpaper** → **Download wallpaper** gives you a ready-made Wallpaper Engine project: the time, what's next, today's schedule, the week ahead, and your most pressing tasks glowing by urgency. A soft glow at the screen edge appears when something is urgent.
 - To install it, unzip it and move the `flowdeck` folder into `…\steamapps\common\wallpaper_engine\projects\myprojects`, then restart Wallpaper Engine. In Wallpaper Engine you can change its position, size, colour, background and how often it checks for changes.
-- With Online sync set up, it reads your data from your Google script every few minutes, read-only. Without it, it shows a snapshot from when you downloaded it.
-- **Keep the file private.** It contains your device link. Don't share it or upload it to the Steam Workshop; if it leaks, use **Change my key**.
+- **Link it to keep it in sync:** in Settings → Desktop wallpaper, tap **Copy device link**. In Wallpaper Engine, select Flowdeck and paste it into **Device link** at the top of its settings. From then on it reads your data from your Google script every few minutes (read-only), and remembers the link. Until it's linked it shows a snapshot from when you downloaded it, with a card telling you how to link it; if the link stops working (for example after **Change my key**), it says so.
+- The downloaded file holds no key; the link lives only in Wallpaper Engine on your PC. Still keep the link to yourself, as it opens your Flowdeck data.
 
 ### Everywhere
 - **Ctrl K:** command palette (search everything, jump anywhere, run commands, or add a task with Ctrl Enter).

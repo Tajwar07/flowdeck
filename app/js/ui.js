@@ -99,13 +99,23 @@ export function promptDialog(title, { value = '', placeholder = '', ok = 'Save',
 let openFloat = null;
 export function closeFloats() { openFloat?.(); }
 
+/** The screen's safe-area insets in px (notch / Dynamic Island, home bar), read from the CSS. */
+let probe = null;
+export function safeInsets() {
+  if (!probe) { probe = document.createElement('div'); probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding:var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l)'; document.body.append(probe); }
+  const s = getComputedStyle(probe);
+  return { top: parseFloat(s.paddingTop) || 0, bottom: parseFloat(s.paddingBottom) || 0, left: parseFloat(s.paddingLeft) || 0, right: parseFloat(s.paddingRight) || 0 };
+}
+
 function placeFloat(el, at, align) {
-  const W = innerWidth, H = innerHeight;
+  const W = innerWidth, H = innerHeight, safe = safeInsets();
+  const top = safe.top + 8, bottom = H - safe.bottom - 8;
   let x, y, r = null;
   if (at instanceof Element) { r = at.getBoundingClientRect(); x = align === 'end' ? r.right - el.offsetWidth : r.left; y = r.bottom + 6; }
   else { x = at.x; y = at.y; }
-  x = clamp(x, 8, W - el.offsetWidth - 8);
-  if (y + el.offsetHeight > H - 8) y = Math.max(8, (r ? r.top - 6 : y) - el.offsetHeight);
+  x = clamp(x, safe.left + 8, W - safe.right - el.offsetWidth - 8);
+  if (y + el.offsetHeight > bottom) y = Math.max(top, (r ? r.top - 6 : y) - el.offsetHeight);
+  y = Math.max(top, Math.min(y, bottom - el.offsetHeight));
   el.style.left = x + 'px';
   el.style.top = y + 'px';
   el.style.transformOrigin = `${align === 'end' ? 'right' : 'left'} top`;

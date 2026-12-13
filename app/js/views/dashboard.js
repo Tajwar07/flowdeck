@@ -1,7 +1,7 @@
 // Dashboard: customisable widget grid (drag to reorder, hide/show).
 import { store, DASH_WIDGETS } from '../store.js';
 import * as M from '../model.js';
-import { $, $$, esc, today, dstr, addDays, pdate, fmt, fmtTime, fmtDur, relDay, greeting, countUp, countdown, combine, motionOK, debounce, startOfDay, plural } from '../util.js';
+import { $, $$, esc, today, dstr, addDays, pdate, fmt, fmtTime, fmtDur, relDay, greeting, countUp, countdown, combine, motionOK, debounce, startOfDay, plural, paintWith } from '../util.js';
 import { icon } from '../icons.js';
 import { toast } from '../ui.js';
 import { taskRowHTML, bindTasks } from '../taskrow.js';
@@ -67,10 +67,11 @@ const view = {
         el.style.setProperty('--i', i);
         el.innerHTML = `<header class="w-h"><h3>${W[k].title}</h3><span class="w-tools"></span><button class="icon-btn xs w-hide" data-hide="${k}" data-tip="Hide widget">${icon('eye-off', 14)}</button></header><div class="w-b"></div>`;
       }
-      dash.append(el);
+      if (el.parentNode !== dash || el !== dash.children[i]) dash.insertBefore(el, dash.children[i] || null); // only move when the order changed
       const body = el.querySelector('.w-b');
       if (k === 'scratch' && body.querySelector('textarea') === document.activeElement) return;
-      R[k](body, el, firstPaint);
+      // render off-screen and repaint only if something changed (no flicker on background syncs)
+      paintWith(body, tmp => R[k](tmp, el, firstPaint), { animate: firstPaint });
     });
     dash.classList.toggle('editing', editing);
     $('[data-act="customize"] span', root).textContent = editing ? 'Done' : 'Customize';
@@ -125,7 +126,8 @@ const R = {
       <p class="pr-sub">${total ? `<b>${done}</b> of <b>${total}</b> done today` : 'Add tasks to My Day to track progress'}</p>
       <div class="pr-cap ${plan.planned * M.estimateFactor().factor > plan.free ? 'bad' : ''}">${icon('clock', 13)}${fmtDur(plan.planned * 60)} planned · ${fmtDur(plan.free * 60)} free</div>`;
     if (first) {
-      requestAnimationFrame(() => requestAnimationFrame(() => { const c = b.querySelector('.pr-fg'); c.style.strokeDashoffset = c.dataset.target; }));
+      const c = b.querySelector('.pr-fg'); // keep the element: `b` may be an off-screen copy
+      requestAnimationFrame(() => requestAnimationFrame(() => { c.style.strokeDashoffset = c.dataset.target; }));
       countUp(b.querySelector('.pr-n'), pct, { dur: 1200 });
     }
   },
@@ -187,7 +189,7 @@ const R = {
     const from = addDays(startOfDay(new Date()), -2);
     const days = 16;
     const tasks = store.state.tasks.filter(t => !M.isDone(t) && (t.start || t.due)).sort((a, c) => M.smartScore(c) - M.smartScore(a)).slice(0, 9);
-    const width = b.clientWidth || el.clientWidth || 700;
+    const width = el.querySelector('.w-b')?.clientWidth || el.clientWidth || 700; // `b` may be an off-screen copy
     const nameW = Math.min(210, Math.max(150, width * 0.26));
     const dayW = Math.max(22, Math.floor((width - nameW - 4) / days));
     renderGantt(b, { tasks, from, days, dayW, nameW, rowH: 32, compact: true, groupBy: 'none', animate: first, onOpen: id => openTask(id), onChange: (id, p) => M.updateTask(id, p) });

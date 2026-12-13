@@ -21,16 +21,31 @@ async function fetchFeed(url) {
   return r.text();
 }
 
+// When this device last checked each link. Kept on the device: writing it into the
+// synced data on every check would make every other device refresh for nothing.
+const CHECKED = 'flowdeck:feedcheck';
+const checked = (() => { try { return JSON.parse(localStorage.getItem(CHECKED) || '{}'); } catch { return {}; } })();
+function markChecked(id) { checked[id] = Date.now(); try { localStorage.setItem(CHECKED, JSON.stringify(checked)); } catch { /* full */ } }
+/** When a calendar link was last read (here, or by any device if that's later). */
+export const feedCheckedAt = id => Math.max(checked[id] || 0, store.state.feeds[id]?.syncedAt || 0) || null;
+
 export async function syncFeed(cal) {
   try {
     const text = await fetchFeed(cal.url);
     if (!/BEGIN:VCALENDAR/i.test(text)) throw new Error('That link did not return a calendar (.ics) file.');
     const events = icsToEvents(text);
-    store.update(s => { s.feeds[cal.id] = { events, syncedAt: Date.now(), error: null }; }, { source: 'sync' });
+    const cur = store.state.feeds[cal.id];
+    markChecked(cal.id);
+    // only change the data (and so every device) when the calendar itself changed
+    if (!cur || cur.error || JSON.stringify(cur.events) !== JSON.stringify(events)) {
+      store.update(s => { s.feeds[cal.id] = { events, syncedAt: Date.now(), error: null }; }, { source: 'sync' });
+    }
     return events.length;
   } catch (e) {
     const msg = e instanceof TypeError ? 'Calendar sync needs the Flowdeck server. Start the app with "Start Flowdeck.bat".' : e.message;
-    store.update(s => { s.feeds[cal.id] = { events: s.feeds[cal.id]?.events || [], syncedAt: s.feeds[cal.id]?.syncedAt || null, error: msg }; }, { source: 'sync' });
+    if (store.state.feeds[cal.id]?.error !== msg) {
+      store.update(s => { s.feeds[cal.id] = { events: s.feeds[cal.id]?.events || [], syncedAt: s.feeds[cal.id]?.syncedAt || null, error: msg }; }, { source: 'sync' });
+    }
     throw new Error(msg);
   }
 }

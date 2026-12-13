@@ -383,6 +383,7 @@ function welcome() {
 /* ------------------------------------------------------------------ boot */
 async function boot() {
   if (localStorage.getItem('flowdeck:sb')) document.body.classList.add('sb-collapsed');
+  if (localStorage.getItem('flowdeck:fake-notch')) document.documentElement.classList.add('fake-notch'); // testing: pretend to be an iPhone with a notch
   await store.load(seedDemo);
   applyTheme(true);
   renderTopbar();

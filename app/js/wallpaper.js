@@ -24,8 +24,13 @@ export async function bundleLibs(fetchText = p => fetch(new URL(p, import.meta.u
   return out.replace(/<\/script/gi, '<\\/script');
 }
 
-export async function buildWallpaperHTML({ live = true } = {}) {
-  const cfg = live ? cloudConfig() : null;
+/**
+ * The wallpaper page. It doesn't contain your key: you link it by pasting the
+ * device link into its "Device link" setting in Wallpaper Engine. Until then it
+ * shows the snapshot taken here. (`includeLink` builds the link in, for previews.)
+ */
+export async function buildWallpaperHTML({ includeLink = false } = {}) {
+  const cfg = includeLink ? cloudConfig() : null;
   const config = { url: cfg?.url || null, key: cfg?.key || null, snapshotAt: Date.now() };
   return wallpaperHTML({ libs: await bundleLibs(), config, snapshot: trimState(store.state) });
 }
@@ -64,7 +69,7 @@ export async function downloadWallpaper(kind = 'zip') {
 
 /** Open the wallpaper in a new tab to see what it looks like. */
 export async function previewWallpaper() {
-  const html = await buildWallpaperHTML();
+  const html = await buildWallpaperHTML({ includeLink: true }); // just for this browser tab: shows live data
   const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
   window.open(url, '_blank', 'noopener');
   setTimeout(() => URL.revokeObjectURL(url), 60e3);

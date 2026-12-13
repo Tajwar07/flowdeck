@@ -22,7 +22,8 @@ A local productivity dashboard. See README.md for features and ROADMAP.md for th
 - `app/js/model.js` (`M`): all domain logic (tasks, smart lists, recurrence, events, scheduling, statistics). Views call `M.*`; they never edit the state ad hoc.
 - `app/js/main.js`: the shell, which covers the router (`#/view/params`), sidebar, top bar, global keys, the 1 s tick and boot.
 - `app/js/views/*.js`: each exports `{ mount(host, params), update(meta), tick(), onKey(e), unmount() }`. `update` must be **incremental**:
-  - Use `patchList` (keyed diff with FLIP) from `util.js`.
+  - Use `patchList` (keyed diff with FLIP) from `util.js`, or `paint(el, html)` / `paintWith(el, render)` for blocks of HTML: they only touch the DOM when the HTML changed, and repaints don't replay entrance animations (`.no-enter`). Never assign `innerHTML` on every update: background syncs call `update` often, and that made pages flicker and jump.
+  - Background sync must not write the data when nothing changed (no "last synced" stamps in the state: keep those on the device), or every other device repaints.
   - Skip work when `meta.source === 'panel-text'` (typing in the detail panel).
 - Shared UI comes from these files:
   - `ui.js`: modal, menu, popover, toast, confirmDialog, confetti, the Escape layer stack.
@@ -50,6 +51,7 @@ A local productivity dashboard. See README.md for features and ROADMAP.md for th
   - `tasks.css`, `calendar.css` (calendar, timeline and Gantt) and `views.css` hold page styles.
 
 ## Conventions
+- iPhone safe areas: use `var(--safe-t/b/l/r)` (from `env(safe-area-inset-*)`) for anything fixed to the screen edges, in the stylesheet that defines the element (a later file would override it). Test with `localStorage['flowdeck:fake-notch'] = 1`, which simulates a notch and home bar. (`--sat` is the Gantt's own variable, not a safe area.)
 - Every animation must respect `motionOK()` and `[data-motion="reduced"]` / `prefers-reduced-motion`.
 - Dates are stored as `YYYY-MM-DD` strings (task `due`/`start`); times as `HH:MM`; events use ISO timestamps (all-day events use date strings). Use the `util.js` helpers (`dstr`, `pdate`, `relDay`, `relDayLower` for mid-sentence use, `fmtDur`, `plural`).
 - Escape all user text with `esc()` before putting it into HTML.

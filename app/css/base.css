@@ -92,6 +92,8 @@ code { font: 12.5px var(--mono); padding: 1px 5px; border-radius: 5px; backgroun
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 input:focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
 [hidden] { display: none !important; }
+/* Repainted content (util.js paint): entrance animations are already over, looping ones keep going */
+.no-enter, .no-enter * { animation-delay: -60s !important; }
 .muted { color: var(--text-2); }
 .faint { color: var(--text-3); }
 .grad { background: linear-gradient(100deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
@@ -117,7 +119,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 .app { position: relative; z-index: 1; display: grid; grid-template-columns: var(--sb-w) 1fr; height: 100vh; transition: grid-template-columns .35s var(--ease); }
 body.sb-collapsed { --sb-w: 74px; }
 .main { display: flex; flex-direction: column; min-width: 0; height: 100vh; transition: margin-right .4s var(--ease); }
-.view-host { flex: 1; min-height: 0; overflow: auto; padding: 6px 28px 40px; scroll-behavior: smooth; }
+/* no smooth scrolling here: restoring the scroll position after an update must not glide */
+.view-host { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; padding: 6px 28px 40px; }
 .view-host.view-enter { animation: viewIn .45s var(--ease) both; }
 .view-host.view-leave { animation: viewOut .13s ease-in both; }
 @keyframes viewIn { from { opacity: 0; transform: translateY(10px) scale(.995); } }
@@ -380,7 +383,8 @@ button.chip:hover { color: var(--text); border-color: var(--border-2); transform
 /* ------------------------------------------------------------- overlays */
 #layer { position: relative; z-index: 80; }
 .overlay {
-  position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; z-index: 80;
+  position: fixed; inset: 0; display: grid; place-items: center; z-index: 80;
+  padding: calc(16px + var(--safe-t)) calc(16px + var(--safe-r)) calc(16px + var(--safe-b)) calc(16px + var(--safe-l)); /* clear the notch, Dynamic Island and home bar */
   background: rgba(6, 8, 14, .55); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); animation: fadeIn .25s ease both;
 }
 html[data-theme="light"] .overlay { background: rgba(30, 34, 60, .28); }
@@ -388,7 +392,7 @@ html[data-theme="light"] .overlay { background: rgba(30, 34, 60, .28); }
 .overlay.out .modal { animation: modalOut .22s ease both; }
 @keyframes fadeOut { to { opacity: 0; } }
 .modal {
-  width: min(560px, 100%); max-height: calc(100vh - 48px); display: flex; flex-direction: column; border-radius: var(--r-xl);
+  width: min(560px, 100%); max-height: calc(100dvh - 32px - var(--safe-t) - var(--safe-b)); display: flex; flex-direction: column; border-radius: var(--r-xl);
   background: var(--surface-solid); box-shadow: var(--shadow-lg); animation: modalIn .45s var(--spring) both; overflow: hidden;
 }
 html[data-theme="dark"] .modal { background: linear-gradient(180deg, #181c2c, #121522); }
@@ -458,7 +462,7 @@ html[data-theme="dark"] .menu, html[data-theme="dark"] .popover { background: #1
 .boot-mark { display: flex; flex-direction: column; align-items: center; gap: 14px; font: 700 20px var(--font-display); letter-spacing: -.02em; transition: transform .5s var(--ease); }
 .boot-mark svg { animation: bootSpin 1.4s var(--ease) infinite; filter: drop-shadow(0 10px 30px rgba(var(--accent-rgb), .55)); }
 @keyframes bootSpin { 50% { transform: scale(.88) rotate(-8deg); } }
-.fatal { position: fixed; inset: 30px; z-index: 400; padding: 30px; border-radius: 20px; background: var(--surface-solid); box-shadow: var(--shadow-lg); overflow: auto; }
+.fatal { position: fixed; inset: calc(30px + var(--safe-t)) 30px calc(30px + var(--safe-b)); z-index: 400; padding: 30px; border-radius: 20px; background: var(--surface-solid); box-shadow: var(--shadow-lg); overflow: auto; }
 .fatal pre { white-space: pre-wrap; color: var(--danger); font: 12px var(--mono); }
 
 /* --------------------------------------------------------------- welcome */
@@ -501,17 +505,28 @@ html[data-theme="dark"] .menu, html[data-theme="dark"] .popover { background: #1
   .search-trigger span, .search-trigger kbd, .tb-plan span { display: none; }
   .search-trigger { width: auto; }
 }
-@media (max-width: 600px) { .tb-new span, .fp-label { display: none; } .vh-title h1 { font-size: 22px; } }
+@media (max-width: 600px) {
+  .tb-new span, .fp-label { display: none; }
+  .vh-title h1 { font-size: 22px; }
+  .view-head { gap: 10px; padding-bottom: 14px; }
+  .vh-sub { white-space: normal; } /* let subtitles wrap instead of being cut off */
+  .vh-actions .lbl, .vh-actions .lbl-sort, .vh-actions .lbl-filter { display: none; } /* icon-only header buttons */
+  .vh-actions { gap: 6px; }
+  .vh-icon { width: 40px; height: 40px; border-radius: 12px; }
+}
 @media (max-width: 420px) { .topbar [data-act="theme"] { display: none; } .topbar { gap: 8px; } }
 
 /* ------------------------------------------------- phones & home-screen app */
-.app { height: 100dvh; }
-.main { padding-top: env(safe-area-inset-top); padding-right: env(safe-area-inset-right); }
-.sidebar { padding-top: max(env(safe-area-inset-top), 0px); padding-bottom: env(safe-area-inset-bottom); }
-.view-host { padding-bottom: calc(40px + env(safe-area-inset-bottom)); }
-.toasts { bottom: calc(22px + env(safe-area-inset-bottom)); }
-.panel { top: calc(10px + env(safe-area-inset-top)); bottom: calc(10px + env(safe-area-inset-bottom)); }
-@media (max-width: 980px) { .main { padding-left: env(safe-area-inset-left); } }
+/* Safe areas: the notch / Dynamic Island, the home bar, and rounded corners in landscape.
+   html.fake-notch simulates an iPhone for testing (localStorage flowdeck:fake-notch = 1). */
+:root { --safe-t: env(safe-area-inset-top, 0px); --safe-b: env(safe-area-inset-bottom, 0px); --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px); }
+html.fake-notch { --safe-t: 59px; --safe-b: 34px; }
+.app, .main { height: 100dvh; }
+.main { padding-top: var(--safe-t); padding-right: var(--safe-r); }
+.sidebar { padding-top: calc(14px + var(--safe-t)); padding-bottom: calc(12px + var(--safe-b)); }
+.view-host { padding-bottom: calc(40px + var(--safe-b)); }
+.toasts { bottom: calc(22px + var(--safe-b)); }
+@media (max-width: 980px) { .main { padding-left: var(--safe-l); } }
 @media (pointer: coarse) {
   /* iOS zooms into any field with text smaller than 16px */
   input, select, textarea, .input { font-size: 16px !important; }

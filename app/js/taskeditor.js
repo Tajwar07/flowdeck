@@ -58,7 +58,7 @@ export function openTaskEditor(defaults = {}, { another = false } = {}) {
 
         <div class="te-row2">
           <label class="field"><span>${icon('folder', 12)}List</span><select name="listId">${M.sortedLists().map(x => `<option value="${x.id}" ${x.id === d.listId ? 'selected' : ''}>${esc(x.icon)} ${esc(x.name)}</option>`).join('')}</select></label>
-          <label class="field"><span>${icon('layers', 12)}Part of</span><select name="parentId"><option value="">Nothing: a top-level task</option>${headOptions(d.parentId)}</select></label>
+          <label class="field"><span>${icon('layers', 12)}Part of</span><select name="parentId"><option value="">None (top-level task)</option>${headOptions(d.parentId)}</select></label>
         </div>
 
         <div class="te-sec"><div class="pn-label">Priority</div>

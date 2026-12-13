@@ -2,7 +2,7 @@
 // plus the tasks you completed and your focus time, day by day.
 import { store } from '../store.js';
 import * as M from '../model.js';
-import { $, esc, fmt, pdate, dstr, addDays, today, relDay, fmtTimeStr, fmtDur, patchList, plural, debounce } from '../util.js';
+import { $, esc, fmt, pdate, dstr, addDays, today, relDay, fmtTimeStr, fmtDur, patchList, plural, debounce, paint } from '../util.js';
 import { icon } from '../icons.js';
 import { openDiaryEditor, parseDiaryText, MOODS, onDay } from '../diaryeditor.js';
 import { openTask } from '../panel.js';
@@ -25,7 +25,7 @@ export default {
       <div class="qa dy-qa">
         <div class="qa-box">
           <span class="qa-plus">${icon('book', 18)}</span>
-          <input class="qa-input" placeholder="What did you just do? Try “Gym 6-7pm” or “Helped Sam move yesterday”" aria-label="Add a diary entry" autocomplete="off">
+          <input class="qa-input" placeholder="${innerWidth < 600 ? 'What did you just do?' : 'What did you just do? Try “Gym 6-7pm” or “Helped Sam move yesterday”'}" aria-label="Add a diary entry" autocomplete="off">
           <button class="btn btn-primary btn-sm qa-go" type="button">Add</button>
         </div>
         <div class="qa-chips dy-preview"></div>
@@ -95,8 +95,8 @@ export default {
       render: x => dayHTML(x),
     });
     const more = $('.dy-more', root);
-    more.innerHTML = query ? (items.length ? '' : `<div class="empty"><div class="empty-art">${icon('search', 30)}</div><h3>No matching entries</h3><p>Try another word.</p></div>`)
-      : `<button class="btn btn-ghost" data-act="more">${icon('chev-d', 15)}Show earlier days</button>`;
+    paint(more, query ? (items.length ? '' : `<div class="empty"><div class="empty-art">${icon('search', 30)}</div><h3>No matching entries</h3><p>Try another word.</p></div>`)
+      : `<button class="btn btn-ghost" data-act="more">${icon('chev-d', 15)}Show earlier days</button>`, { animate: true });
   },
 };
 

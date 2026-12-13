@@ -1,7 +1,7 @@
 // Task detail panel (slides in from the right, available on every page).
 import { store } from './store.js';
 import * as M from './model.js';
-import { $, h, esc, on, today, fmt, fmtDur, clock, relDay, relDayLower, uid, pop, motionOK, dstr } from './util.js';
+import { $, h, esc, on, today, fmt, fmtDur, clock, relDay, relDayLower, uid, pop, motionOK, dstr, paint } from './util.js';
 import { icon } from './icons.js';
 import { menu, pushLayer } from './ui.js';
 import { completeWithFx, deleteWithUndo, timeBlock, focusOn } from './taskrow.js';
@@ -37,7 +37,7 @@ export function openTask(id) {
     clearTimeout(inner._animT);
     inner._animT = setTimeout(() => inner.classList.remove('anim'), 700);
   }
-  render();
+  render(true);
   if (!el.classList.contains('open')) {
     requestAnimationFrame(() => el.classList.add('open'));
     popLayer = pushLayer(closeTask);
@@ -75,7 +75,7 @@ export function panelTick() {
 
 const toLocalInput = ms => { const d = new Date(ms); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
 
-function render() {
+function render(fresh = false) {
   const t = M.task(openId);
   if (!t) return;
   const inner = el.querySelector('.panel-inner');
@@ -94,7 +94,7 @@ function render() {
   const sub = M.subtaskCount(t);
   const anc = M.ancestors(t);
 
-  inner.innerHTML = `
+  const html = `
   <div class="pn-top">
     <div class="pn-crumb" style="--c:${l?.color || 'var(--accent)'}"><i class="dot"></i>${esc(l?.icon || '')} ${esc(l?.name || 'Tasks')}${anc.map(a => `<span class="pn-crumb-sep">›</span><button class="pn-crumb-t" data-act="open-task" data-v="${a.id}">${esc(a.title)}</button>`).join('')}</div>
     <div class="pn-top-actions">
@@ -147,7 +147,7 @@ function render() {
     <label class="field"><span>${icon('bell', 12)}Remind me</span><input type="datetime-local" data-field="reminder" value="${t.reminder ? toLocalInput(t.reminder) : ''}"></label>
     <label class="field"><span>${icon('repeat', 12)}Repeat</span><select data-field="repeat">${M.REPEATS.map(r => `<option value="${r.v}" ${t.repeat === r.v ? 'selected' : ''}>${r.name}</option>`).join('')}</select></label>
     <label class="field"><span>${icon('folder', 12)}List</span><select data-field="listId">${M.sortedLists().map(x => `<option value="${x.id}" ${x.id === t.listId ? 'selected' : ''}>${esc(x.icon)} ${esc(x.name)}</option>`).join('')}</select></label>
-    <label class="field pn-wide"><span>${icon('layers', 12)}Part of</span><select data-field="parentId"><option value="">Nothing: a top-level task</option>${headOptions(t.parentId, t.id)}</select></label>
+    <label class="field pn-wide"><span>${icon('layers', 12)}Part of</span><select data-field="parentId"><option value="">None (top-level task)</option>${headOptions(t.parentId, t.id)}</select></label>
   </div>
 
   <div class="pn-section">
@@ -210,6 +210,8 @@ function render() {
     <span>${done && t.completedAt ? 'Completed ' + relDayLower(dstr(new Date(t.completedAt))) : 'Created ' + fmt(new Date(t.createdAt), { day: 'numeric', month: 'short' })}</span>
     <button class="icon-btn danger" data-act="delete" data-tip="Delete task">${icon('trash', 17)}</button>
   </div>`;
+  // repaint only when something shown changed (no flicker while syncing or ticking)
+  if (!paint(inner, html, { animate: fresh })) return;
   inner.scrollTop = scroll;
   autosize(inner.querySelector('.pn-title'));
   liveUrg = null;

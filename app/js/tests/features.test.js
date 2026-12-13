@@ -355,4 +355,48 @@ test('wallpaper: trims old data and shows today, what’s pressing and the week'
   } finally { frame.remove(); }
   const pj = projectJSON({ accent: '#ff0000' });
   eq([pj.type, pj.file, pj.general.properties.schemecolor.value], ['web', 'index.html', '1.000 0.000 0.000']);
+  eq([pj.general.properties.devicelink.type, pj.general.properties.devicelink.order], ['textinput', 0], 'a Device link box comes first');
+});
+
+test('wallpaper: links with a pasted device link, syncs, and says what’s wrong', async () => {
+  fresh();
+  M.newTask({ title: 'From the snapshot', due: today() });
+  const html = wallpaperHTML({ libs: await bundleLibs(), config: { url: null, key: null, snapshotAt: Date.now() }, snapshot: trimState(store.state) });
+  assert(html.includes('const CFG = {"url":null,"key":null'), 'no link or key in the downloaded file');
+  const KEYS = () => Object.keys(localStorage).filter(k => k.startsWith('flowdeck-wallpaper.'));
+  const saved = KEYS().map(k => [k, localStorage.getItem(k)]);
+  KEYS().forEach(k => localStorage.removeItem(k));
+  const frame = document.createElement('iframe');
+  frame.style.cssText = 'position:fixed;left:-3000px;width:1600px;height:900px';
+  document.body.append(frame);
+  try {
+    frame.srcdoc = html;
+    await new Promise(r => frame.addEventListener('load', r, { once: true }));
+    const w = frame.contentWindow, doc = () => frame.contentDocument;
+    const text = () => doc().querySelector('.wp').textContent;
+    assert(doc().querySelector('.link-help') && text().includes('Not linked'), 'asks to be linked');
+    // the "network": your Google script, faked here
+    let answer = { rev: 3, data: { tasks: [{ id: 'x', title: 'Fresh from Google', status: 'todo', due: today(), priority: 3 }], events: [], calendars: [], lists: [], settings: {} } };
+    const asked = [];
+    w.fetch = async (url, o) => { asked.push([url, JSON.parse(o.body)]); return { text: async () => JSON.stringify(answer) }; };
+    w.wallpaperPropertyListener.applyUserProperties({ devicelink: { value: 'not a link' } });
+    await new Promise(r => setTimeout(r, 50));
+    assert(text().includes('isn’t a Flowdeck device link'), 'a wrong paste is explained');
+    const url = 'https://script.google.com/macros/s/AKfycbTESTtestTESTtestTESTtest1234/exec';
+    w.wallpaperPropertyListener.applyUserProperties({ devicelink: { value: `https://tajwar07.github.io/flowdeck/#/link?u=${encodeURIComponent(url)}&k=secret123` } });
+    await new Promise(r => setTimeout(r, 80));
+    eq(asked[0], [url, { key: 'secret123', action: 'load' }], 'asks the script with the key from the link');
+    assert(text().includes('Fresh from Google') && text().includes('Updated') && !doc().querySelector('.link-help'), `shows live data: ${text().slice(0, 200)}`);
+    eq(JSON.parse(localStorage.getItem('flowdeck-wallpaper.link')), { url, key: 'secret123' }, 'remembers the link');
+    // an old link after "Change my key": the script refuses it, and the wallpaper says so
+    answer = { error: 'bad_key', message: 'Wrong key.' };
+    w.wallpaperPropertyListener.applyUserProperties({ devicelink: { value: `https://x/#/link?u=${encodeURIComponent(url)}&k=oldkey` } });
+    await new Promise(r => setTimeout(r, 80));
+    assert(text().includes('Link again') && text().includes('no longer works'), `explains the old key: ${text().slice(0, 200)}`);
+    assert(text().includes('Fresh from Google'), 'keeps showing the last data meanwhile');
+  } finally {
+    frame.remove();
+    KEYS().forEach(k => localStorage.removeItem(k));
+    for (const [k, v] of saved) localStorage.setItem(k, v);
+  }
 });

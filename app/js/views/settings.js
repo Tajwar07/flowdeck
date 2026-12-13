@@ -1,11 +1,11 @@
 // Settings: appearance, productivity defaults, notifications, calendars & sync, data.
 import { store, blankState } from '../store.js';
 import * as M from '../model.js';
-import { esc, fmt, download, pickFile, today } from '../util.js';
+import { esc, fmt, download, pickFile, today, paint } from '../util.js';
 import { icon } from '../icons.js';
 import { toast, confirmDialog, menu } from '../ui.js';
 import { eventsToICS, icsToEvents } from '../ics.js';
-import { syncAll, startAutoSync } from '../feeds.js';
+import { syncAll, startAutoSync, feedCheckedAt } from '../feeds.js';
 import { subscribeDialog } from './calendar.js';
 import { enableNotifications } from '../reminders.js';
 import { stripDemo } from '../seed.js';
@@ -14,7 +14,7 @@ import { msCardHTML, bindMsCard, onMsClick } from './mssettings.js';
 import { cloudCardHTML, bindCloudCard, onCloudClick } from './cloudsettings.js';
 import { onSyncState } from '../mssync.js';
 import { onGSyncState } from '../gsync.js';
-import { onCloud, cloudConfig, cloud } from '../cloud.js';
+import { onCloud, cloudConfig, cloud, deviceLink } from '../cloud.js';
 
 let root, view;
 const refresh = () => { if (root?.isConnected) view?.update({ source: 'ms-state' }); };
@@ -48,7 +48,7 @@ export default {
     const sw = (name, val, label, hint = '') => `<label class="set-row"><div><b>${label}</b>${hint ? `<span>${hint}</span>` : ''}</div><input type="checkbox" class="switch" name="${name}" ${val ? 'checked' : ''}></label>`;
     const cals = store.state.calendars;
     const scroll = root.scrollTop;
-    root.innerHTML = `
+    const html = `
     <header class="view-head" style="--c:#94a3b8">
       <div class="vh-title"><span class="vh-icon">${icon('settings', 22)}</span><div><h1>Settings</h1><p class="vh-sub">Make Flowdeck yours.</p></div></div>
     </header>
@@ -92,7 +92,7 @@ export default {
         <div class="cal-rows">${cals.map(c => {
           const f = store.state.feeds[c.id];
           const n = store.state.events.filter(e => e.calendarId === c.id).length;
-          return `<div class="cal-row" style="--c:${c.color}"><i class="dot"></i><div><b>${esc(c.name)}</b><span>${c.type === 'ics' ? `${f?.error ? `<em class="err">${esc(f.error)}</em>` : f?.syncedAt ? `${f.events.length} events · synced ${fmt(new Date(f.syncedAt), { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : 'Not synced yet'}` : M.syncedLabel(c) ? `${n} events · two-way with ${M.syncedLabel(c)}${c.canEdit === false ? ' (read-only)' : ''}` : `Local · ${n} events`}</span></div>
+          return `<div class="cal-row" style="--c:${c.color}"><i class="dot"></i><div><b>${esc(c.name)}</b><span>${c.type === 'ics' ? `${f?.error ? `<em class="err">${esc(f.error)}</em>` : feedCheckedAt(c.id) ? `${f.events.length} events · synced ${fmt(new Date(feedCheckedAt(c.id)), { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : 'Not synced yet'}` : M.syncedLabel(c) ? `${n} events · two-way with ${M.syncedLabel(c)}${c.canEdit === false ? ' (read-only)' : ''}` : `Local · ${n} events`}</span></div>
             ${c.type === 'ics' ? `<span class="badge">Subscribed</span>` : M.syncedLabel(c) ? `<span class="badge ok">${icon('cloud-sync', 12)}${M.syncedLabel(c)}</span>` : '<span class="badge soft">Local</span>'}
             <label class="cb-wrap" data-tip="Visible"><input type="checkbox" class="switch" data-vis="${c.id}" ${c.visible !== false ? 'checked' : ''}></label></div>`;
         }).join('')}</div>
@@ -109,23 +109,23 @@ export default {
       <section class="card set-card wp-card" style="--i:5">
         <h3>${icon('monitor', 17)}Desktop wallpaper</h3>
         <p class="muted small">Put your day on your desktop with <b>Wallpaper Engine</b> (on Steam): the time, what’s next, today’s schedule, the week ahead, and tasks that glow as their deadlines get close.</p>
-        <div class="set-row"><div><b>Live updates</b><span>${cloudConfig() ? 'On. The wallpaper checks your Google script for changes every few minutes.' : 'Off. Without Online sync, the wallpaper shows a snapshot of your data from when you download it.'}</span></div><span class="badge ${cloudConfig() ? 'ok' : 'soft'}">${cloudConfig() ? 'Live' : 'Snapshot'}</span></div>
+        <div class="set-row"><div><b>Keep it in sync</b><span>${cloudConfig() ? 'Copy the device link and paste it into the wallpaper’s <b>Device link</b> setting in Wallpaper Engine. It then checks for changes every few minutes.' : 'Set up <b>Online sync</b> first. Until then the wallpaper shows a snapshot from when you download it.'}</span></div>${cloudConfig() ? `<button class="btn btn-ghost btn-sm" data-act="wallpaper-link">${icon('copy', 14)}Copy device link</button>` : '<span class="badge soft">Snapshot</span>'}</div>
         <div class="btn-row">
           <button class="btn btn-primary" data-act="wallpaper">${icon('download', 15)}Download wallpaper</button>
           <button class="btn btn-ghost" data-act="wallpaper-preview">${icon('monitor', 15)}Preview</button>
           <button class="btn btn-ghost" data-act="wallpaper-html">${icon('download', 15)}Just the HTML file</button>
         </div>
-        <details class="howto"><summary>${icon('info', 14)}How to install it</summary>
+        <details class="howto"><summary>${icon('info', 14)}How to install and link it</summary>
           <ol class="steps-ol">
             <li>Unzip <b>flowdeck-wallpaper.zip</b>. You get a folder called <b>flowdeck</b>.</li>
-            <li>Move that folder into Wallpaper Engine’s <b>projects\\myprojects</b> folder. Usually that’s <code>C:\\Program Files (x86)\\Steam\\steamapps\\common\\wallpaper_engine\\projects\\myprojects</code>.</li>
-            <li>Restart Wallpaper Engine. <b>Flowdeck</b> appears in your installed wallpapers; pick it, then adjust its size, position and colours on the right.</li>
+            <li>Move that folder into Wallpaper Engine’s <b>projects\\myprojects</b> folder (replace the old one if it’s there). Usually that’s <code>C:\\Program Files (x86)\\Steam\\steamapps\\common\\wallpaper_engine\\projects\\myprojects</code>.</li>
+            <li>Restart Wallpaper Engine and pick <b>Flowdeck</b> from your installed wallpapers.</li>
+            <li>Back here, tap <b>Copy device link</b>. In Wallpaper Engine, paste it into <b>Device link</b> at the top of the wallpaper’s settings on the right.</li>
           </ol>
-          <p class="muted small">Or: in Wallpaper Engine choose <b>Wallpaper Editor → Create Wallpaper</b> and drag in the HTML file (from “Just the HTML file”).</p>
+          <p class="muted small">Or: in Wallpaper Engine choose <b>Wallpaper Editor → Create Wallpaper</b> and drag in the HTML file (from “Just the HTML file”), then add a text property named <code>devicelink</code> to paste the link into.</p>
         </details>
-        ${cloudConfig() ? `<div class="callout warn">${icon('alert', 16)}<div>The wallpaper contains your <b>device link</b>, so it can read and change your Flowdeck data. Keep it to yourself: don’t share it or upload it to the Steam Workshop. If it ever leaks, use <b>Change my key</b> under Online sync.</div></div>` : ''}
+        <p class="muted small">The file itself holds no key: the link lives only in Wallpaper Engine on this PC. Still, keep the link to yourself, as it opens your Flowdeck data. If it leaks, use <b>Change my key</b>.</p>
       </section>
-
       <section class="card set-card" style="--i:6">
         <h3>${icon('database', 17)}Your data</h3>
         <div class="set-row"><div><b>Storage</b><span>${[
@@ -147,6 +147,9 @@ export default {
         <div class="kb">${SHORTCUTS.map(([k, d]) => `<div><span>${k.split(' ').map(x => (x.length <= 6 ? `<kbd>${x}</kbd>` : x)).join(' ')}</span><span>${d}</span></div>`).join('')}</div>
       </section>
     </div>`;
+    // keep what you're typing or looking at: only repaint when something on the page changed
+    if (root.contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]), textarea, select') && !meta.first) return;
+    if (!paint(root, html, { animate: !!meta.first })) return;
     root.scrollTop = scroll;
   },
 };
@@ -179,6 +182,14 @@ function onClick(e) {
         { label: `Events only (${evs.length})`, icon: 'calendar', fn: () => download(`flowdeck-${today()}.ics`, eventsToICS(evs), 'text/calendar') },
         { label: `Events + task due dates (${evs.length + tasks.length})`, icon: 'check-circle', fn: () => download(`flowdeck-${today()}.ics`, eventsToICS(evs, tasks), 'text/calendar') },
       ]);
+      break;
+    }
+    case 'wallpaper-link': {
+      const link = deviceLink();
+      if (!link) { toast('Set up Online sync first.', { type: 'warn' }); break; }
+      navigator.clipboard?.writeText(link)
+        .then(() => toast('Device link copied. In Wallpaper Engine, select Flowdeck and paste it into “Device link”.', { type: 'success', icon: 'copy', timeout: 8000 }))
+        .catch(() => toast('Couldn’t copy. Use Online sync → Copy device link instead.', { type: 'warn' }));
       break;
     }
     case 'wallpaper': case 'wallpaper-html': case 'wallpaper-preview': {

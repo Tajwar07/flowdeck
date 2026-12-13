@@ -367,6 +367,15 @@
 .de-mood.on { filter: none; opacity: 1; border-color: #f7b955; background: rgba(247, 185, 85, .14); transform: scale(1.08); }
 .de-cal { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
 @media (max-width: 560px) { .de-when { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 600px) {
+  .dy-day { padding: 12px; }
+  .dy-h { gap: 8px 10px; }
+  .dy-stats { order: 5; flex-basis: 100%; }
+  .dy-date b { font-size: 24px; min-width: 30px; }
+  .dy-entry { gap: 10px; padding: 8px 6px; }
+  .dy-time { width: 56px; font-size: 12px; }
+  .dy-task { max-width: 100%; }
+}
 
 /* -------------------------------------------------------- iPhone linking */
 .ph { display: flex; flex-direction: column; gap: 14px; }

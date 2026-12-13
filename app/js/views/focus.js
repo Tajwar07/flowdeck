@@ -2,7 +2,7 @@
 import { store } from '../store.js';
 import * as M from '../model.js';
 import * as F from '../focus-engine.js';
-import { $, $$, esc, clock, fmtDur, fmtTime, today, dstr, countUp } from '../util.js';
+import { $, $$, esc, clock, fmtDur, fmtTime, today, dstr, countUp, paint } from '../util.js';
 import { icon } from '../icons.js';
 import { menu } from '../ui.js';
 import { setNoise, setNoiseVolume, noiseType } from '../audio.js';
@@ -115,14 +115,14 @@ export default {
     root.querySelector('.ring-wrap').dataset.phase = f.phase;
     root.querySelector('.ring-wrap').classList.toggle('running', f.running);
     root.querySelector('.play-btn').classList.toggle('on', f.running);
-    root.querySelector('.pb-ic').innerHTML = icon(f.running ? 'pause' : 'play', 30);
+    paint(root.querySelector('.pb-ic'), icon(f.running ? 'pause' : 'play', 30));
     const t = M.task(f.taskId);
-    root.querySelector('.tp-txt').innerHTML = t ? `Working on <b>${esc(t.title)}</b>` : 'Pick a task to focus on (optional)';
+    paint(root.querySelector('.tp-txt'), t ? `Working on <b>${esc(t.title)}</b>` : 'Pick a task to focus on (optional)');
     root.querySelector('.task-pick').classList.toggle('has', !!t);
     const longEvery = c.longEvery;
-    root.querySelector('.cycle-dots').innerHTML = c.mode === 'pomodoro'
+    paint(root.querySelector('.cycle-dots'), c.mode === 'pomodoro'
       ? Array.from({ length: longEvery }, (_, i) => `<i class="${i < f.cycle % longEvery ? 'on' : ''} ${i === f.cycle % longEvery && f.phase === 'focus' ? 'cur' : ''}"></i>`).join('') + `<span>Round ${f.cycle % longEvery + 1} of ${longEvery}</span>`
-      : `<span>${f.cycle} flow session${f.cycle === 1 ? '' : 's'} today</span>`;
+      : `<span>${f.cycle} flow session${f.cycle === 1 ? '' : 's'} today</span>`);
 
     // stats
     const td = today();
@@ -137,10 +137,10 @@ export default {
     root.querySelector('.goal-txt').textContent = `${mins} / ${goal} min`;
     root.querySelector('.goal-bar i').style.width = Math.min(100, (mins / goal) * 100) + '%';
     root.querySelector('.goal').classList.toggle('met', mins >= goal);
-    root.querySelector('.sess-list').innerHTML = sessions.length ? sessions.slice().reverse().map(s => {
+    paint(root.querySelector('.sess-list'), sessions.length ? sessions.slice().reverse().map(s => {
       const st = M.task(s.taskId);
       return `<div class="sess"><span class="sess-t">${fmtTime(new Date(s.start))}</span><span class="sess-b"><i style="width:${Math.min(100, s.minutes / 60 * 100)}%"></i></span><span class="sess-m">${fmtDur(s.minutes * 60)}</span>${st ? `<button class="sess-task" data-open="${st.id}">${esc(st.title)}</button>` : ''}</div>`;
-    }).join('') : '<p class="muted small">No sessions yet today. Your first one is the hardest — press play.</p>';
+    }).join('') : '<p class="muted small">No sessions yet today. Your first one is the hardest — press play.</p>');
     this.tick();
   },
 

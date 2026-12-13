@@ -1,7 +1,7 @@
 // Timeline page: full Gantt chart of every scheduled task.
 import { store } from '../store.js';
 import * as M from '../model.js';
-import { $, $$, esc, addDays, startOfWeek, pdate, diffDays, fmtDur, today, relDay } from '../util.js';
+import { $, $$, esc, addDays, startOfWeek, pdate, diffDays, fmtDur, today, relDay, paint } from '../util.js';
 import { icon } from '../icons.js';
 import { toast } from '../ui.js';
 import { renderGantt, ZOOMS } from '../gantt.js';
@@ -73,15 +73,28 @@ export default {
     const dated = all.filter(t => t.start || t.due);
     const { from, days } = computeRange(dated, zoom);
     const card = $('.gantt-card', root);
+    // Redraw the chart only when something it shows changed (no flicker on unrelated updates or syncs).
+    const sig = JSON.stringify([today(), zoom, st.ganttGroup, st.ganttDone, +from, days, store.state.lists.map(l => [l.id, l.name, l.color]),
+      dated.map(t => [t.id, t.title, t.start, t.due, t.dueTime, t.status, t.priority, M.progress(t), t.dependsOn, t.listId, t.important])]);
+    const same = !meta.first && card._sig === sig && chart;
+    card._sig = sig;
+    if (!same) this.drawChart(card, dated, from, days, zoom, st, meta);
+    this.rest(dated);
+  },
+
+  drawChart(card, dated, from, days, zoom, st, meta) {
     const prevLeft = card.querySelector('.g-scroll')?.scrollLeft, prevTop = card.querySelector('.g-scroll')?.scrollTop;
     chart = renderGantt(card, {
       tasks: dated, from, days, dayW: ZOOMS[zoom].dayW, groupBy: st.ganttGroup, animate: !!meta.first || !scrolledOnce,
+      nameW: innerWidth < 700 ? 136 : undefined, // phones: leave room for the bars
       onOpen: id => openTask(id),
       onChange: (id, patch) => { M.updateTask(id, patch); toast(patch.start === patch.due ? `Moved to ${relDay(patch.start)}` : `Now ${relDay(patch.start)} → ${relDay(patch.due)}`, { icon: 'gantt' }); },
     });
     if (!scrolledOnce) { chart.scrollToToday(); scrolledOnce = true; }
     else if (prevLeft != null) { chart.scroller.scrollLeft = prevLeft; chart.scroller.scrollTop = prevTop; }
+  },
 
+  rest(dated) {
     const open = dated.filter(t => !M.isDone(t));
     const over = open.filter(M.isOverdue).length;
     const blocked = open.filter(M.isBlocked).length;
@@ -89,9 +102,9 @@ export default {
 
     const unsched = store.state.tasks.filter(t => !M.isDone(t) && !t.start && !t.due).sort((a, b) => M.smartScore(b) - M.smartScore(a)).slice(0, 24);
     $('.unsched', root).hidden = !unsched.length;
-    $('.us-list', root).innerHTML = unsched.map(t => `<div class="us-item" draggable="true" data-task="${t.id}" style="--c:${M.listColor(t)}">
+    const changed = paint($('.us-list', root), unsched.map(t => `<div class="us-item" draggable="true" data-task="${t.id}" style="--c:${M.listColor(t)}">
       <i class="pdot" style="--c:${M.PRIO[t.priority].color}"></i><button class="us-t" data-open-id="${t.id}">${esc(t.title)}</button>
-      ${t.estimate ? `<small>${fmtDur(t.estimate * 60)}</small>` : ''}<button class="chip" data-sched="${t.id}">Schedule</button></div>`).join('');
-    $$('.us-item', root).forEach(el => el.addEventListener('dragstart', e => { e.dataTransfer.setData('text/x-task', el.dataset.task); e.dataTransfer.effectAllowed = 'move'; }));
+      ${t.estimate ? `<small>${fmtDur(t.estimate * 60)}</small>` : ''}<button class="chip" data-sched="${t.id}">Schedule</button></div>`).join(''));
+    if (changed) $$('.us-item', root).forEach(el => el.addEventListener('dragstart', e => { e.dataTransfer.setData('text/x-task', el.dataset.task); e.dataTransfer.effectAllowed = 'move'; }));
   },
 };

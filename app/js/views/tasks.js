@@ -1,7 +1,7 @@
 // Tasks page: smart lists + custom lists, in List / Board / Matrix layouts.
 import { store } from '../store.js';
 import * as M from '../model.js';
-import { $, $$, esc, patchList, today, fmt, relDay, diffDays, pdate, addDays, dstr, motionOK } from '../util.js';
+import { $, $$, esc, patchList, today, fmt, relDay, diffDays, pdate, addDays, dstr, motionOK, paint } from '../util.js';
 import { icon } from '../icons.js';
 import { menu, promptDialog, confirmDialog, toast, popover } from '../ui.js';
 import { taskRowHTML, bindTasks } from '../taskrow.js';
@@ -49,7 +49,7 @@ export default {
           <div><h1 ${!mt.smart && !mt.system ? 'data-act="rename" title="Double-click to rename"' : ''}>${esc(mt.name)}</h1><p class="vh-sub">${sub ? esc(sub) + ' · ' : ''}<span class="vh-count"></span></p></div>
         </div>
         <div class="vh-actions">
-          ${key === 'myday' ? `<button class="btn btn-ghost" data-act="suggest">${icon('lightbulb', 16)}Suggestions</button><button class="btn btn-ghost" data-act="plan">${icon('wand', 16)}Plan my day</button>` : ''}
+          ${key === 'myday' ? `<button class="btn btn-ghost" data-act="suggest" aria-label="Suggestions">${icon('lightbulb', 16)}<span class="lbl">Suggestions</span></button><button class="btn btn-ghost" data-act="plan" aria-label="Plan my day">${icon('wand', 16)}<span class="lbl">Plan my day</span></button>` : ''}
           <div class="seg" data-role="mode">
             <button data-mode="list" class="${prefs.mode === 'list' ? 'on' : ''}" data-tip="List">${icon('list', 16)}</button>
             <button data-mode="board" class="${prefs.mode === 'board' ? 'on' : ''}" data-tip="Board">${icon('board', 16)}</button>
@@ -60,7 +60,7 @@ export default {
           ${!mt.smart ? `<button class="icon-btn" data-act="listmenu" aria-label="List options">${icon('more', 18)}</button>` : ''}
         </div>
       </header>
-      ${key !== 'completed' ? quickAddHTML() : ''}
+      ${key !== 'completed' ? quickAddHTML(innerWidth < 600 ? 'Add a task' : undefined) : ''}
       <div class="active-filters"></div>
       <div class="task-body"></div>`;
 
@@ -82,10 +82,10 @@ export default {
     $('.lbl-sort', root).textContent = prefs.sort === 'manual' ? 'Sort' : M.SORT_NAMES[prefs.sort].split(' ')[0];
     $('.lbl-filter', root).textContent = prefs.prio || prefs.tag ? 'Filtered' : 'Filter';
     $('[data-act="filter"]', root).classList.toggle('on', !!(prefs.prio || prefs.tag));
-    $('.active-filters', root).innerHTML = [
+    paint($('.active-filters', root), [
       prefs.prio ? `<button class="chip on" data-act="clear-prio">${icon('flag', 12)} ${M.PRIO[prefs.prio].name}+ ${icon('x', 11)}</button>` : '',
       prefs.tag ? `<button class="chip on" data-act="clear-tag">#${esc(prefs.tag)} ${icon('x', 11)}</button>` : '',
-    ].join('');
+    ].join(''), { animate: true });
 
     let tasks = M.tasksFor(key);
     if (prefs.prio) tasks = tasks.filter(t => t.priority >= prefs.prio);
@@ -181,9 +181,9 @@ function renderList(body, open, done, prefs) {
   });
   const empty = body.querySelector('.empty-host');
   const e = EMPTY[M.SMART[key] ? key : 'list'];
-  empty.innerHTML = !open.length && key !== 'completed' || (key === 'completed' && !done.length)
+  paint(empty, !open.length && key !== 'completed' || (key === 'completed' && !done.length)
     ? `<div class="empty"><div class="empty-art">${icon(e[0], 34)}</div><h3>${e[1]}</h3><p>${e[2]}</p>${key === 'myday' ? `<button class="btn btn-primary" data-act="plan">${icon('wand', 16)}Plan my day</button>` : ''}</div>`
-    : '';
+    : '', { animate: !empty._html });
   enableReorder(body.querySelector('.tl'), manual && key !== 'completed');
 }
 

@@ -40,9 +40,22 @@ function page() {
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   let state = null, status = { at: 0, ok: null, error: '' }, paused = false, loadTimer = 0, loading = false;
 
+  // The device link: pasted into Wallpaper Engine's "Device link" setting, remembered here.
+  const parseLink = text => {
+    const s = String(text || '').trim(), i = s.indexOf('#/link?');
+    if (i < 0) return null;
+    const q = new URLSearchParams(s.slice(i + 7));
+    const url = (q.get('u') || '').trim(), key = (q.get('k') || '').trim();
+    return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]{20,}\/exec$/.test(url) && key ? { url, key } : null;
+  };
+  let link = null;
+  try { link = JSON.parse(localStorage.getItem(KEY + 'link') || 'null'); } catch (e) { /* none yet */ }
+  if (!link && CFG.url) link = { url: CFG.url, key: CFG.key }; // older downloads had the link built in
+  let linkProblem = '';
+
   try {
     const c = JSON.parse(localStorage.getItem(KEY + 'cache') || 'null');
-    if (c && c.url === CFG.url && c.data && c.at > (CFG.snapshotAt || 0)) { state = c.data; status.at = c.at; }
+    if (c && link && c.url === link.url && c.data && c.at > (CFG.snapshotAt || 0)) { state = c.data; status.at = c.at; }
   } catch (e) { /* no cache yet */ }
   if (!state && SNAP) { state = SNAP; status.at = CFG.snapshotAt; }
 
@@ -178,16 +191,23 @@ function page() {
     const doneToday = (s.tasks || []).filter(t => t.completedAt && dstr(new Date(t.completedAt)) === ds).length;
     const focus = Math.round((s.sessions || []).filter(x => dstr(new Date(x.start)) === ds).reduce((a, x) => a + (x.minutes || 0), 0));
     const stats = [doneToday ? doneToday + ' done today' : '', focus ? (focus >= 60 ? Math.floor(focus / 60) + 'h ' + (focus % 60) + 'm' : focus + 'm') + ' focus' : ''].filter(Boolean).join(' · ');
-    const st = !CFG.url ? `Snapshot from ${fmt(new Date(CFG.snapshotAt), { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`
-      : status.ok === false ? `Offline · from ${status.at ? ago(status.at) : 'earlier'}` : status.at ? `Updated ${ago(status.at)}` : 'Connecting…';
+    const snapAt = fmt(new Date(CFG.snapshotAt), { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+    const st = !link ? `Not linked · showing ${snapAt}`
+      : status.ok === false ? `Can’t sync: ${status.error}${status.at ? ` · from ${ago(status.at)}` : ''}`
+      : status.ok ? `Updated ${ago(status.at)}` : 'Connecting…';
+    // Until it's linked (or when the link stopped working), say exactly what to do.
+    const help = !link || status.code === 'bad_key' || linkProblem ? `<section class="card link-help"><h4><span>${!link ? 'Link this wallpaper' : 'Link again'}</span></h4>
+      ${linkProblem ? `<p class="warn-t">${esc(linkProblem)}</p>` : status.code === 'bad_key' ? '<p class="warn-t">Your key was changed, so this link no longer works.</p>' : ''}
+      <ol><li>In Flowdeck: <b>Settings → Desktop wallpaper → Copy device link</b>.</li><li>In Wallpaper Engine: select <b>Flowdeck</b>, then paste it into <b>Device link</b> on the right.</li></ol>
+      <p class="muted small">Until then it shows your data from when you downloaded it.</p></section>` : '';
 
     const name = s.settings && s.settings.userName;
     const hr = now.getHours();
     const greet = hr < 5 ? 'Burning the midnight oil' : hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
     root.innerHTML = `<header class="hd"><div class="clk"></div><div class="dt">${fmt(now, { weekday: 'long', day: 'numeric', month: 'long' })}</div><div class="gr">${esc(greet)}${name ? ', ' + esc(name) : ''}</div></header>
-      ${nx}${todayCard}${pressCard}
+      ${help}${nx}${todayCard}${pressCard}
       <section class="card wk"><div class="wds">${days}</div></section>
-      <footer class="ft"><span>${esc(stats)}</span><span class="${status.ok === false ? 'warn' : ''}">${esc(st)} · Flowdeck</span></footer>`;
+      <footer class="ft"><span>${esc(stats)}</span><span class="${status.ok === false || !link ? 'warn' : ''}">${esc(st)} · Flowdeck</span></footer>`;
 
     // Edge glow from the most pressing task
     const top = ranked[0];
@@ -210,30 +230,54 @@ function page() {
   }
 
   async function load() {
-    if (!CFG.url || loading || paused) return;
+    if (!link || loading || paused) return;
     loading = true;
+    const from = link;
     try {
-      const r = await fetch(CFG.url, { method: 'POST', body: JSON.stringify({ key: CFG.key, action: 'load' }), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, cache: 'no-store', redirect: 'follow' });
-      const j = JSON.parse(await r.text());
-      if (j.error) throw new Error(j.message || j.error);
+      let r;
+      try {
+        r = await fetch(from.url, { method: 'POST', body: JSON.stringify({ key: from.key, action: 'load' }), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, cache: 'no-store', redirect: 'follow' });
+      } catch (e) { throw Object.assign(new Error('can’t reach your Google script (offline?)'), { code: 'offline' }); }
+      const text = await r.text();
+      let j;
+      try { j = JSON.parse(text); } catch (e) { throw Object.assign(new Error(/<html/i.test(text) ? 'Google sent a web page: check the script is deployed for “Anyone”' : 'unexpected answer from your Google script'), { code: 'bad_reply' }); }
+      if (j.error) throw Object.assign(new Error(j.error === 'bad_key' ? 'the key in this link no longer works' : (j.message || j.error)), { code: j.error });
+      if (link !== from) return; // re-linked while this was loading
       if (j.data) {
         state = trimState(j.data);
-        status = { at: Date.now(), ok: true, error: '' };
-        try { localStorage.setItem(KEY + 'cache', JSON.stringify({ url: CFG.url, at: status.at, data: state })); } catch (e) { /* full: keep in memory */ }
+        status = { at: Date.now(), ok: true, error: '', code: '' };
+        try { localStorage.setItem(KEY + 'cache', JSON.stringify({ url: from.url, at: status.at, data: state })); } catch (e) { /* full: keep in memory */ }
       }
     } catch (e) {
-      status = { at: status.at, ok: false, error: String(e && e.message || e) };
+      if (link === from) status = { at: status.at, ok: false, error: String((e && e.message) || e), code: e && e.code };
     } finally { loading = false; }
     render();
   }
 
   function schedule() {
     clearInterval(loadTimer);
-    if (CFG.url) loadTimer = setInterval(load, Math.max(1, opts.refresh) * 60e3);
+    if (link) loadTimer = setInterval(load, Math.max(1, opts.refresh) * 60e3);
+  }
+
+  /** The "Device link" setting changed in Wallpaper Engine. */
+  function setLink(text) {
+    const v = String(text || '').trim();
+    if (!v) { linkProblem = ''; return; } // left empty: keep whatever link we have
+    const l = parseLink(v);
+    if (!l) { linkProblem = 'That isn’t a Flowdeck device link. Copy it again from Flowdeck.'; return; }
+    linkProblem = '';
+    if (link && link.url === l.url && link.key === l.key) return;
+    link = l;
+    try { localStorage.setItem(KEY + 'link', JSON.stringify(l)); } catch (e) { /* kept in memory */ }
+    status = { at: 0, ok: null, error: '', code: '' };
+    loading = false;
+    load();
+    schedule();
   }
 
   window.wallpaperPropertyListener = {
     applyUserProperties(p) {
+      if (p.devicelink) setLink(p.devicelink.value);
       if (p.schemecolor) opts.accent = String(p.schemecolor.value).split(' ').map(x => Math.round(Math.min(1, Math.max(0, +x)) * 255));
       for (const k of ['position', 'scale', 'background', 'animate', 'edgeglow', 'showseconds', 'dim']) if (p[k]) opts[k] = p[k].value;
       if (p.refresh) { opts.refresh = +p.refresh.value || 5; schedule(); }
@@ -337,7 +381,12 @@ body[data-pos="center"] .wp { right: auto; left: 50%; transform: translateX(-50%
 .dots i { width: .3rem; height: .3rem; border-radius: 50%; background: rgba(255, 255, 255, .55); }
 .dots em { font-style: normal; font-size: .6rem; opacity: .6; line-height: 1; }
 .ft { margin-top: auto; display: flex; justify-content: space-between; gap: 1rem; padding: 0 .4rem; font-size: .78rem; opacity: .45; }
-.ft .warn { color: #ffb547; opacity: 1; }
+.ft .warn { color: #ffb547; opacity: 1; text-align: right; }
+.link-help { border-color: rgba(255, 181, 71, .45); background: rgba(40, 30, 10, .55); }
+.link-help h4 { color: #ffb547; }
+.link-help ol { margin: .2rem 0 .5rem 1.2rem; padding: 0; display: flex; flex-direction: column; gap: .35rem; font-size: .95rem; line-height: 1.45; }
+.link-help b { color: #fff; }
+.warn-t { color: #ffb547; font-size: .9rem; margin-bottom: .5rem; }
 `;
 
 /** Settings shown in Wallpaper Engine's properties panel. */
@@ -354,15 +403,17 @@ export function projectJSON({ accent = '#7c5cff' } = {}) {
     tags: ['Productivity'],
     general: {
       properties: {
-        schemecolor: { order: 0, text: 'ui_browse_properties_scheme_color', type: 'color', value: rgb },
-        position: { order: 1, text: 'Position', type: 'combo', value: 'right', options: [{ label: 'Right', value: 'right' }, { label: 'Centre', value: 'center' }, { label: 'Left', value: 'left' }] },
-        scale: { order: 2, text: 'Size', type: 'slider', value: 100, min: 60, max: 160, fraction: false },
-        background: { order: 3, text: 'Background', type: 'combo', value: 'aurora', options: [{ label: 'Aurora', value: 'aurora' }, { label: 'Soft gradient', value: 'gradient' }, { label: 'Black', value: 'black' }] },
-        animate: { order: 4, text: 'Animate the background', type: 'bool', value: true },
-        edgeglow: { order: 5, text: 'Glow when a task is urgent', type: 'bool', value: true },
-        showseconds: { order: 6, text: 'Show seconds', type: 'bool', value: false },
-        dim: { order: 7, text: 'Darken the background', type: 'slider', value: 0, min: 0, max: 80, fraction: false },
-        refresh: { order: 8, text: 'Check for changes every (minutes)', type: 'slider', value: 5, min: 1, max: 30, fraction: false },
+        // Paste the device link here (Flowdeck → Settings → Desktop wallpaper → Copy device link) to keep it in sync.
+        devicelink: { order: 0, text: 'Device link (from Flowdeck → Settings → Desktop wallpaper)', type: 'textinput', value: '' },
+        schemecolor: { order: 1, text: 'ui_browse_properties_scheme_color', type: 'color', value: rgb },
+        position: { order: 2, text: 'Position', type: 'combo', value: 'right', options: [{ label: 'Right', value: 'right' }, { label: 'Centre', value: 'center' }, { label: 'Left', value: 'left' }] },
+        scale: { order: 3, text: 'Size', type: 'slider', value: 100, min: 60, max: 160, fraction: false },
+        background: { order: 4, text: 'Background', type: 'combo', value: 'aurora', options: [{ label: 'Aurora', value: 'aurora' }, { label: 'Soft gradient', value: 'gradient' }, { label: 'Black', value: 'black' }] },
+        animate: { order: 5, text: 'Animate the background', type: 'bool', value: true },
+        edgeglow: { order: 6, text: 'Glow when a task is urgent', type: 'bool', value: true },
+        showseconds: { order: 7, text: 'Show seconds', type: 'bool', value: false },
+        dim: { order: 8, text: 'Darken the background', type: 'slider', value: 0, min: 0, max: 80, fraction: false },
+        refresh: { order: 9, text: 'Check for changes every (minutes)', type: 'slider', value: 5, min: 1, max: 30, fraction: false },
       },
     },
   };
